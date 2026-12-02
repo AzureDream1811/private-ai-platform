@@ -18,5 +18,5 @@ def get_user_by_email_and_is_active(db: Session, email: str) -> User | None:
 def create_user(db: Session, email: str, hashed_password: str, full_name: str):
     new_user = User(email=email, hashed_password=hashed_password, full_name=full_name)
     db.add(new_user)
-    db.refresh(new_user)
+    db.flush()
     return new_user

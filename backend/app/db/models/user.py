@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import String, func, true
+from sqlalchemy import Boolean, String, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import Enum as SQLAlchemyEnum
 
@@ -28,7 +28,9 @@ class User(Base):
         server_default="USER",
     )
 
-    is_active: Mapped[bool] = mapped_column(String(2), default=true, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         default=datetime.now(UTC), server_default=func.now(), nullable=False

@@ -1,8 +1,8 @@
 """'create schema'
 
-Revision ID: dbf7c6157e1f
+Revision ID: 99ff60502e9c
 Revises: 
-Create Date: 2026-12-03 00:07:13.885350
+Create Date: 2026-12-03 00:26:43.505703
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'dbf7c6157e1f'
+revision: str = '99ff60502e9c'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -27,7 +27,7 @@ def upgrade() -> None:
     sa.Column('hashed_password', sa.String(length=255), nullable=False),
     sa.Column('full_name', sa.String(length=150), nullable=False),
     sa.Column('role', sa.Enum('USER', 'ADMIN', name='user_role'), server_default='USER', nullable=False),
-    sa.Column('is_active', sa.String(length=2), nullable=False),
+    sa.Column('is_active', sa.Boolean(), server_default=sa.text('true'), nullable=False),
     sa.Column('created_at', sa.DateTime(), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id')
     )

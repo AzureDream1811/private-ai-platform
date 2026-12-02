@@ -1,9 +1,20 @@
 from pydantic import BaseModel, ConfigDict
 
 
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str
+
+
 class RegisterResponse(BaseModel):
 
     message: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
 
 class LoginResponse(BaseModel):
