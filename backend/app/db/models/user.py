@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import String, true
+from sqlalchemy import String, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -18,5 +18,5 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="user")
     is_active: Mapped[bool] = mapped_column(String(2), default=true, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        default=datetime.now(UTC), system_default=datetime.now(UTC), nullable=False
+        default=datetime.now(UTC), server_default=func.now(), nullable=False
     )

@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     HASHING_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    CORS_ORIGINS = ["http://localhost:3000"]
+    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
 
     # ---- PostgreSQL ----
     POSTGRES_HOST: str
@@ -28,9 +28,9 @@ class Settings(BaseSettings):
 
     # ---- Storage / giới hạn tệp ----
     STORAGE_PATH: str
-    MAX_PDF_MB = 50
-    MAX_IMAGE_MB = 10
-    MAX_AUDIO_MB = 200
+    MAX_PDF_MB: int = 50
+    MAX_IMAGE_MB: int = 10
+    MAX_AUDIO_MB: int = 200
 
     # ---- Nhà cung cấp AI (điền ở các bước sau) ----
     # LLM_API_KEY=
