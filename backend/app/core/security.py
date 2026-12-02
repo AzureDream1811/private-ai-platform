@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ def create_token(user_id: int, token_type: str) -> str:
         "exp": exp,
         "type": token_type,
     }
+
     return jwt.encode(
         payload, settings.SECRET_KEY, algorithm=settings.HASHING_ALGORITHM
     )
@@ -41,9 +43,13 @@ def decode_token(token: str) -> dict:
         raise ValueError("Invalid token")
 
 
-def hash_string(string: str) -> str:
-    ph = argon2.PasswordHasher()
-    return ph.hash(string)
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    ph = argon2.PasswordHasher(type=argon2.Type.ID)
+    return ph.hash(password)
 
 
 def verify_password(password: str, hashed_password: str) -> bool:

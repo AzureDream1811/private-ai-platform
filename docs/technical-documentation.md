@@ -1,6 +1,8 @@
-# Technical Documentation — Private AI Platform
+# Technical Documentation — Private AI Platform (MVP)
 
-> Backend: FastAPI · Xác thực: JWT · CSDL: PostgreSQL · Triển khai: Docker
+> Backend: FastAPI · Xác thực: JWT (access) + refresh token trong PostgreSQL · CSDL: PostgreSQL · Hàng đợi: Celery + Redis · Triển khai: Docker Compose
+>
+> Phiên bản MVP cho 1 người làm trong 1 tuần. Tài liệu gốc: `technical-documentation.md`; yêu cầu nghiệp vụ tương ứng: `business-documentation-mvp.md`.
 
 ---
 
@@ -8,90 +10,87 @@
 
 ### 1.1 Tổng quan
 
-Hệ thống theo kiến trúc **modular monolith** kết hợp **worker bất đồng bộ**. API FastAPI nhận yêu cầu và trả `task_id` ngay; các tác vụ AI nặng chạy ở worker riêng. Mỗi công cụ AI là một module độc lập, dùng chung xác thực, lưu trữ và hàng đợi, nên thêm công cụ mới không ảnh hưởng phần còn lại.
+Hệ thống theo kiến trúc **modular monolith** kết hợp **Celery worker**. API FastAPI nhận yêu cầu, tạo bản ghi tác vụ và trả `task_id` ngay; việc nặng (trích văn bản PDF, gọi LLM) chạy ở worker. Redis có hai vai trò: broker cho Celery và danh sách chặn access token. Refresh token nằm trong PostgreSQL.
 
 ```mermaid
 flowchart LR
-    Client[Web / Mobile Browser] -->|HTTPS| Proxy[Nginx Reverse Proxy]
-    Proxy --> API[FastAPI API]
+    Client[Client / Swagger UI] -->|HTTP| API[FastAPI API]
 
-    API --> DB[(PostgreSQL + pgvector)]
+    API --> DB[(PostgreSQL)]
     API --> Redis[(Redis)]
     API --> Storage[(File Storage)]
 
-    Redis --> Worker[Worker]
+    Redis --> Worker[Celery Worker]
     Worker --> DB
     Worker --> Storage
     Worker --> LLM[LLM Service]
-    Worker --> STT[Speech-to-Text]
-    Worker --> OCR[OCR / Vision]
-    Worker --> EMB[Embedding Model]
 ```
 
 ### 1.2 Thành phần
 
-| Thành phần | Vai trò |
-|-----------|---------|
-| Nginx | Reverse proxy, TLS, giới hạn kích thước request, phục vụ file tĩnh |
-| FastAPI API | REST API, xác thực JWT, kiểm tra quyền, nhận upload, tạo tác vụ |
-| Worker | Thực thi tác vụ AI bất đồng bộ (tóm tắt, STT, OCR, sinh câu hỏi, lập chỉ mục) |
-| PostgreSQL | Dữ liệu quan hệ; tiện ích `pgvector` lưu embedding cho chat với tài liệu |
-| Redis | Hàng đợi tác vụ, cache, bộ đếm rate limit |
-| File Storage | Lưu tệp upload (volume cục bộ hoặc S3-compatible như MinIO) |
-| Dịch vụ AI | LLM, STT, OCR, Embedding: gọi qua API ngoài hoặc tự triển khai |
+| Thành phần    | Vai trò                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| FastAPI API   | REST API, xác thực JWT, kiểm tra quyền sở hữu, nhận upload, tạo tác vụ và đẩy vào Celery |
+| Celery worker | Thực thi tác vụ AI bất đồng bộ (tóm tắt, sinh câu hỏi); thử lại khi lỗi                  |
+| PostgreSQL    | Dữ liệu quan hệ: người dùng, refresh token, tài liệu, tác vụ, kết quả                    |
+| Redis         | Broker cho Celery; khóa `bl:{jti}` chặn access token đã đăng xuất                        |
+| File Storage  | Lưu tệp PDF upload trên volume cục bộ                                                    |
+| LLM Service   | Mô hình ngôn ngữ gọi qua API ngoài, đặt sau adapter                                      |
 
 ### 1.3 Cấu trúc module backend
 
 ```
 app/
 ├── main.py
-├── core/            # config, security (JWT, hash), dependencies, logging
-├── db/              # session, base, migrations (Alembic)
+├── core/            # config, security (JWT, hash), dependencies, redis client, logging
+├── db/              # session (async cho API, sync cho worker), base, migrations
 ├── modules/
-│   ├── auth/        # router, schemas, service
-│   ├── users/
-│   ├── documents/   # upload, quản lý tệp
-│   ├── tasks/       # trạng thái tác vụ AI
-│   ├── summarizer/  # tóm tắt PDF
-│   ├── transcriber/ # âm thanh → văn bản
-│   ├── ocr/         # nhận diện hình ảnh
-│   ├── quiz/        # tạo câu hỏi trắc nghiệm
-│   ├── chat/        # chat với tài liệu (RAG)
-│   ├── notes/
-│   └── admin/
-├── ai/              # adapter cho LLM, STT, OCR, embedding
-└── workers/         # định nghĩa job
+│   ├── auth/        # router, schemas, service: register, login, refresh, logout
+│   ├── documents/   # upload, quản lý tệp PDF
+│   └── ai/          # summarize, quiz, tasks (gộp một module)
+├── ai/
+│   └── llm.py       # adapter LLM, một interface chung
+└── workers/
+    ├── celery_app.py
+    └── tasks.py     # summarize_document, generate_quiz
 ```
 
 ### 1.4 Nguyên tắc thiết kế
 
-- **Adapter cho dịch vụ AI:** đặt sau một interface chung để đổi nhà cung cấp mà không sửa nghiệp vụ.
-- **Bất đồng bộ:** API không chờ AI; client kiểm tra trạng thái qua polling (có thể nâng cấp lên SSE/WebSocket).
+- **Adapter cho dịch vụ AI:** đặt sau một interface chung (`app/ai/llm.py`) để đổi nhà cung cấp mà không sửa nghiệp vụ.
+- **Bất đồng bộ:** API không chờ AI; client kiểm tra trạng thái qua polling `GET /tasks/{id}`.
 - **Cô lập dữ liệu:** mọi truy vấn lọc theo `user_id` ở tầng service.
+- **Nguồn sự thật duy nhất cho kết quả:** trạng thái và kết quả tác vụ ghi trong PostgreSQL; Redis chỉ giữ trạng thái nội bộ của Celery.
 - **Cấu hình qua biến môi trường** (12-factor).
 
-### 1.5 Triển khai Docker
+### 1.5 Celery worker
+
+| Mục                      | Giá trị                                                                                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Broker và result backend | Redis (`redis://redis:6379/0`)                                                                                                                 |
+| Task                     | `summarize_document(task_id)`, `generate_quiz(task_id)`                                                                                        |
+| Luồng                    | API tạo `ai_tasks` (`pending`), gọi `.delay(task_id)`, trả `202`. Worker đặt `running`, xử lý, ghi `ai_results`, đặt `succeeded` hoặc `failed` |
+| Thử lại                  | `autoretry_for` lỗi gọi LLM, `max_retries=3`, backoff tăng dần; lỗi PDF không có văn bản không thử lại                                         |
+| Kết nối DB               | Worker chạy đồng bộ nên dùng session SQLAlchemy sync riêng (driver `psycopg`), tách khỏi session async của API                                 |
+| Khởi động lại            | Khi worker khởi động, tác vụ `running` quá hạn được đánh dấu `failed`                                                                          |
+
+### 1.6 Triển khai Docker
 
 ```mermaid
 flowchart TB
     subgraph Docker Compose
-        nginx[nginx]
         api[api - FastAPI]
-        worker[worker]
+        worker[worker - Celery]
         db[(postgres)]
         redis[(redis)]
-        minio[(minio - tuỳ chọn)]
     end
-    nginx --> api
     api --> db
     api --> redis
     worker --> redis
     worker --> db
-    api --> minio
-    worker --> minio
 ```
 
-Ví dụ `docker-compose.yml` rút gọn:
+`docker-compose.yml` rút gọn:
 
 ```yaml
 services:
@@ -99,14 +98,17 @@ services:
     build: .
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     env_file: .env
+    ports: ["8000:8000"]
+    volumes: [uploads:/data/uploads]
     depends_on: [db, redis]
   worker:
     build: .
-    command: python -m app.workers.run
+    command: celery -A app.workers.celery_app worker --loglevel=info
     env_file: .env
+    volumes: [uploads:/data/uploads]
     depends_on: [db, redis]
   db:
-    image: pgvector/pgvector:pg16
+    image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -114,13 +116,15 @@ services:
     volumes: [pgdata:/var/lib/postgresql/data]
   redis:
     image: redis:7-alpine
-  nginx:
-    image: nginx:stable-alpine
-    ports: ["80:80", "443:443"]
-    depends_on: [api]
+    command: redis-server --appendonly yes
+    volumes: [redisdata:/data]
 volumes:
   pgdata:
+  redisdata:
+  uploads:
 ```
+
+`api` và `worker` dùng chung volume `uploads` để worker đọc được tệp PDF.
 
 ---
 
@@ -133,16 +137,8 @@ erDiagram
     USERS ||--o{ REFRESH_TOKENS : has
     USERS ||--o{ DOCUMENTS : owns
     USERS ||--o{ AI_TASKS : creates
-    USERS ||--o{ NOTES : writes
-    USERS ||--o{ CHAT_SESSIONS : opens
-    USERS ||--o{ QUIZZES : owns
     DOCUMENTS ||--o{ AI_TASKS : input_of
-    DOCUMENTS ||--o{ DOCUMENT_CHUNKS : split_into
-    DOCUMENTS ||--o{ NOTES : referenced_by
-    DOCUMENTS ||--o{ CHAT_SESSIONS : discussed_in
     AI_TASKS ||--o| AI_RESULTS : produces
-    CHAT_SESSIONS ||--o{ CHAT_MESSAGES : contains
-    QUIZZES ||--o{ QUIZ_QUESTIONS : contains
 
     USERS {
         uuid id PK
@@ -156,9 +152,12 @@ erDiagram
     REFRESH_TOKENS {
         uuid id PK
         uuid user_id FK
-        string token_hash
+        uuid family_id
+        string token_hash UK
         timestamptz expires_at
         timestamptz revoked_at
+        uuid replaced_by FK
+        timestamptz created_at
     }
     DOCUMENTS {
         uuid id PK
@@ -167,16 +166,7 @@ erDiagram
         string file_type
         string storage_path
         bigint size_bytes
-        string status
         timestamptz created_at
-    }
-    DOCUMENT_CHUNKS {
-        uuid id PK
-        uuid document_id FK
-        int chunk_index
-        text content
-        int page_number
-        vector embedding
     }
     AI_TASKS {
         uuid id PK
@@ -194,67 +184,32 @@ erDiagram
         uuid id PK
         uuid task_id FK
         text content
-        jsonb metadata
+        jsonb payload
         timestamptz created_at
-    }
-    QUIZZES {
-        uuid id PK
-        uuid user_id FK
-        uuid task_id FK
-        string title
-        timestamptz created_at
-    }
-    QUIZ_QUESTIONS {
-        uuid id PK
-        uuid quiz_id FK
-        text question
-        jsonb options
-        int correct_index
-        text explanation
-    }
-    CHAT_SESSIONS {
-        uuid id PK
-        uuid user_id FK
-        uuid document_id FK
-        string title
-        timestamptz created_at
-    }
-    CHAT_MESSAGES {
-        uuid id PK
-        uuid session_id FK
-        string role
-        text content
-        jsonb citations
-        timestamptz created_at
-    }
-    NOTES {
-        uuid id PK
-        uuid user_id FK
-        uuid document_id FK
-        string title
-        text content
-        timestamptz created_at
-        timestamptz updated_at
     }
 ```
 
 ### 2.2 Giá trị liệt kê
 
-| Trường | Giá trị |
-|--------|---------|
-| `users.role` | `user`, `admin` |
-| `documents.file_type` | `pdf`, `image`, `audio` |
-| `documents.status` | `uploaded`, `processing`, `indexed`, `failed` |
-| `ai_tasks.task_type` | `summarize`, `transcribe`, `ocr`, `quiz`, `index` |
-| `ai_tasks.status` | `pending`, `running`, `succeeded`, `failed` |
-| `chat_messages.role` | `user`, `assistant` |
+| Trường                | Giá trị                                     |
+| --------------------- | ------------------------------------------- |
+| `users.role`          | `user` (giữ chỗ cho `admin` ở v2)           |
+| `documents.file_type` | `pdf`                                       |
+| `ai_tasks.task_type`  | `summarize`, `quiz`                         |
+| `ai_tasks.status`     | `pending`, `running`, `succeeded`, `failed` |
 
-### 2.3 DDL mẫu (các bảng chính)
+### 2.3 Nội dung `ai_results`
+
+| Loại tác vụ | `content`       | `payload`                                                                                                                                |
+| ----------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `summarize` | Văn bản tóm tắt | `{ "pages": 42, "length": "medium", "language": "vi" }`                                                                                  |
+| `quiz`      | `null`          | `{ "title": "...", "questions": [ { "question": "...", "options": ["...", "...", "..."], "correct_index": 1, "explanation": "..." } ] }` |
+
+> Cột được đặt tên `payload` thay vì `metadata` vì `metadata` là tên dành riêng trong SQLAlchemy Declarative. Bộ câu hỏi lưu thẳng trong `payload`, không tách bảng riêng ở MVP.
+
+### 2.4 DDL mẫu
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 CREATE TABLE users (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email         VARCHAR(255) NOT NULL UNIQUE,
@@ -265,33 +220,34 @@ CREATE TABLE users (
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
+CREATE TABLE refresh_tokens (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    family_id   UUID NOT NULL,              -- một phiên đăng nhập = một family
+    token_hash  CHAR(64) NOT NULL UNIQUE,   -- SHA-256 dạng hex
+    expires_at  TIMESTAMPTZ NOT NULL,
+    revoked_at  TIMESTAMPTZ,                -- NULL = chưa dùng / chưa thu hồi
+    replaced_by UUID REFERENCES refresh_tokens(id),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_rt_user   ON refresh_tokens(user_id);
+CREATE INDEX idx_rt_family ON refresh_tokens(family_id);
+
 CREATE TABLE documents (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     file_name    VARCHAR(255) NOT NULL,
-    file_type    VARCHAR(20)  NOT NULL,
+    file_type    VARCHAR(20)  NOT NULL DEFAULT 'pdf',
     storage_path TEXT         NOT NULL,
     size_bytes   BIGINT       NOT NULL,
-    status       VARCHAR(20)  NOT NULL DEFAULT 'uploaded',
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_documents_user ON documents(user_id, created_at DESC);
 
-CREATE TABLE document_chunks (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    chunk_index INT  NOT NULL,
-    content     TEXT NOT NULL,
-    page_number INT,
-    embedding   VECTOR(1536)
-);
-CREATE INDEX idx_chunks_embedding
-    ON document_chunks USING hnsw (embedding vector_cosine_ops);
-
 CREATE TABLE ai_tasks (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_id   UUID REFERENCES documents(id) ON DELETE SET NULL,
+    document_id   UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     task_type     VARCHAR(20) NOT NULL,
     status        VARCHAR(20) NOT NULL DEFAULT 'pending',
     params        JSONB,
@@ -300,10 +256,18 @@ CREATE TABLE ai_tasks (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at   TIMESTAMPTZ
 );
-CREATE INDEX idx_tasks_user_status ON ai_tasks(user_id, status);
+CREATE INDEX idx_tasks_user ON ai_tasks(user_id, created_at DESC);
+
+CREATE TABLE ai_results (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    task_id    UUID NOT NULL UNIQUE REFERENCES ai_tasks(id) ON DELETE CASCADE,
+    content    TEXT,
+    payload    JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ```
 
-> Số chiều vector (`1536`) phụ thuộc mô hình embedding được chọn; cần đổi cho khớp.
+> `gen_random_uuid()` có sẵn trong PostgreSQL 13 trở lên, không cần cài extension. Xóa tài liệu sẽ xóa theo tác vụ và kết quả (`ON DELETE CASCADE`), khớp BR-06; tệp gốc trên đĩa do tầng service xóa.
 
 ---
 
@@ -313,6 +277,7 @@ CREATE INDEX idx_tasks_user_status ON ai_tasks(user_id, status);
 - **Định dạng:** JSON (trừ upload dùng `multipart/form-data`)
 - **Xác thực:** header `Authorization: Bearer <access_token>`
 - **Tài liệu tự động:** Swagger UI tại `/docs`, OpenAPI tại `/openapi.json`
+- **Tổng cộng:** 12 endpoint
 
 ### 3.1 Quy ước phản hồi lỗi
 
@@ -326,26 +291,22 @@ CREATE INDEX idx_tasks_user_status ON ai_tasks(user_id, status);
 }
 ```
 
-| HTTP | Ý nghĩa |
-|------|---------|
-| 400/422 | Dữ liệu không hợp lệ |
-| 401 | Chưa xác thực hoặc token hết hạn |
-| 403 | Không đủ quyền |
-| 404 | Không tìm thấy tài nguyên |
-| 409 | Xung đột (ví dụ email đã tồn tại) |
-| 413 | Tệp quá lớn |
-| 429 | Vượt giới hạn tần suất hoặc hạn mức |
+| HTTP    | Ý nghĩa                                                               |
+| ------- | --------------------------------------------------------------------- |
+| 400/422 | Dữ liệu không hợp lệ                                                  |
+| 401     | Chưa xác thực, token hết hạn, bị thu hồi hoặc bị chặn                 |
+| 404     | Không tìm thấy tài nguyên (cũng dùng khi tài nguyên thuộc người khác) |
+| 409     | Xung đột (ví dụ email đã tồn tại)                                     |
+| 413     | Tệp quá lớn                                                           |
 
 ### 3.2 Auth
 
-| Method | Endpoint | Mô tả | Auth |
-|--------|----------|-------|------|
-| POST | `/auth/register` | Đăng ký | Không |
-| POST | `/auth/login` | Đăng nhập, nhận token | Không |
-| POST | `/auth/refresh` | Làm mới access token | Refresh token |
-| POST | `/auth/logout` | Thu hồi refresh token | Có |
-| POST | `/auth/forgot-password` | Gửi email đặt lại mật khẩu | Không |
-| POST | `/auth/reset-password` | Đặt lại mật khẩu | Token đặt lại |
+| Method | Endpoint         | Mô tả                                       | Auth                                            |
+| ------ | ---------------- | ------------------------------------------- | ----------------------------------------------- |
+| POST   | `/auth/register` | Đăng ký                                     | Không                                           |
+| POST   | `/auth/login`    | Đăng nhập, nhận cặp token                   | Không                                           |
+| POST   | `/auth/refresh`  | Xoay vòng refresh token, nhận cặp token mới | Refresh token trong body                        |
+| POST   | `/auth/logout`   | Thu hồi phiên, chặn access token            | Refresh token trong body; access token tùy chọn |
 
 **POST `/auth/register`**
 
@@ -366,30 +327,44 @@ CREATE INDEX idx_tasks_user_status ON ai_tasks(user_id, status);
 // Response 200
 {
   "access_token": "eyJhbGciOi...",
-  "refresh_token": "eyJhbGciOi...",
+  "refresh_token": "kG3x9...",
   "token_type": "bearer",
-  "expires_in": 1800
+  "expires_in": 900
 }
 ```
 
-### 3.3 Users
+**POST `/auth/refresh`**
 
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| GET | `/users/me` | Xem hồ sơ |
-| PATCH | `/users/me` | Cập nhật hồ sơ |
-| POST | `/users/me/change-password` | Đổi mật khẩu |
-| DELETE | `/users/me` | Xóa tài khoản và dữ liệu |
+```json
+// Request
+{ "refresh_token": "kG3x9..." }
 
-### 3.4 Documents
+// Response 200 (refresh token cũ bị thu hồi, trả cặp mới)
+{
+  "access_token": "eyJhbGciOi...",
+  "refresh_token": "Pq7m2...",
+  "token_type": "bearer",
+  "expires_in": 900
+}
+```
 
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| POST | `/documents` | Upload tệp (`multipart/form-data`, trường `file`) |
-| GET | `/documents` | Danh sách; query `type`, `q`, `page`, `page_size` |
-| GET | `/documents/{id}` | Chi tiết |
-| GET | `/documents/{id}/download` | Tải tệp gốc |
-| DELETE | `/documents/{id}` | Xóa |
+**POST `/auth/logout`**
+
+```json
+// Request  (header Authorization: Bearer <access_token> là tùy chọn)
+{ "refresh_token": "Pq7m2..." }
+
+// Response 204 (không có nội dung; luôn trả 204 kể cả khi token không tồn tại)
+```
+
+### 3.3 Documents
+
+| Method | Endpoint          | Mô tả                                               |
+| ------ | ----------------- | --------------------------------------------------- |
+| POST   | `/documents`      | Upload PDF (`multipart/form-data`, trường `file`)   |
+| GET    | `/documents`      | Danh sách; query `q` (tên tệp), `page`, `page_size` |
+| GET    | `/documents/{id}` | Chi tiết                                            |
+| DELETE | `/documents/{id}` | Xóa tài liệu, tệp gốc, tác vụ và kết quả liên quan  |
 
 ```json
 // Response 201 - POST /documents
@@ -398,111 +373,80 @@ CREATE INDEX idx_tasks_user_status ON ai_tasks(user_id, status);
   "file_name": "giao-trinh-ml.pdf",
   "file_type": "pdf",
   "size_bytes": 2480123,
-  "status": "uploaded",
   "created_at": "2026-12-02T09:30:00Z"
 }
 ```
 
-### 3.5 Công cụ AI (tạo tác vụ)
+### 3.4 Công cụ AI (tạo tác vụ)
 
-Tất cả endpoint tạo tác vụ trả `202 Accepted` kèm `task_id`.
+Cả hai endpoint trả `202 Accepted` kèm `task_id`.
 
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| POST | `/ai/summarize` | Tóm tắt tài liệu PDF |
-| POST | `/ai/transcribe` | Chuyển âm thanh thành văn bản |
-| POST | `/ai/ocr` | Nhận diện nội dung hình ảnh |
-| POST | `/ai/quiz` | Tạo câu hỏi trắc nghiệm |
+| Method | Endpoint        | Mô tả                                   |
+| ------ | --------------- | --------------------------------------- |
+| POST   | `/ai/summarize` | Tóm tắt tài liệu PDF                    |
+| POST   | `/ai/quiz`      | Tạo câu hỏi trắc nghiệm từ tài liệu PDF |
 
 ```json
-// POST /ai/summarize
+// POST /ai/summarize   (length: short | medium | long)
 { "document_id": "c2a9...", "length": "medium", "language": "vi" }
 
-// POST /ai/transcribe
-{ "document_id": "d41e...", "language": "vi" }
-
-// POST /ai/ocr
-{ "document_id": "e77b..." }
-
-// POST /ai/quiz  (dùng document_id hoặc text)
+// POST /ai/quiz        (num_questions: 1-30)
 { "document_id": "c2a9...", "num_questions": 10, "difficulty": "medium" }
-{ "text": "Nội dung bài học...", "num_questions": 5 }
 
 // Response 202
 { "task_id": "9f3c...", "status": "pending" }
 ```
 
-### 3.6 Tasks
+### 3.5 Tasks
 
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| GET | `/tasks` | Danh sách tác vụ của tôi |
-| GET | `/tasks/{id}` | Trạng thái và kết quả |
-| DELETE | `/tasks/{id}` | Hủy tác vụ đang chờ / xóa lịch sử |
+| Method | Endpoint      | Mô tả                                                         |
+| ------ | ------------- | ------------------------------------------------------------- |
+| GET    | `/tasks`      | Danh sách tác vụ của tôi; query `status`, `page`, `page_size` |
+| GET    | `/tasks/{id}` | Trạng thái và kết quả                                         |
 
 ```json
-// Response 200 - GET /tasks/{id}
+// Response 200 - GET /tasks/{id}  (tóm tắt, đã xong)
 {
   "id": "9f3c...",
   "task_type": "summarize",
   "status": "succeeded",
-  "result": { "content": "Tài liệu trình bày...", "metadata": { "pages": 42 } },
+  "result": {
+    "content": "Tài liệu trình bày...",
+    "payload": { "pages": 42, "length": "medium", "language": "vi" }
+  },
   "created_at": "2026-12-02T09:31:00Z",
   "finished_at": "2026-12-02T09:31:40Z"
 }
-```
 
-### 3.7 Quizzes
-
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| GET | `/quizzes` | Danh sách bộ câu hỏi |
-| GET | `/quizzes/{id}` | Chi tiết câu hỏi |
-| DELETE | `/quizzes/{id}` | Xóa |
-
-### 3.8 Chat với tài liệu
-
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| POST | `/chat/sessions` | Tạo phiên chat cho một tài liệu |
-| GET | `/chat/sessions` | Danh sách phiên |
-| GET | `/chat/sessions/{id}/messages` | Lịch sử tin nhắn |
-| POST | `/chat/sessions/{id}/messages` | Gửi câu hỏi, nhận câu trả lời |
-| DELETE | `/chat/sessions/{id}` | Xóa phiên |
-
-```json
-// POST /chat/sessions/{id}/messages
-{ "content": "Gradient descent là gì?" }
-
-// Response 200
+// Response 200 - GET /tasks/{id}  (trắc nghiệm, đã xong)
 {
-  "id": "m_01",
-  "role": "assistant",
-  "content": "Gradient descent là thuật toán tối ưu...",
-  "citations": [ { "chunk_id": "k_12", "page": 7, "snippet": "..." } ]
+  "id": "a81d...",
+  "task_type": "quiz",
+  "status": "succeeded",
+  "result": {
+    "content": null,
+    "payload": {
+      "title": "Ôn tập chương 3",
+      "questions": [
+        {
+          "question": "Gradient descent dùng để làm gì?",
+          "options": ["Tối ưu hàm mất mát", "Chuẩn hóa dữ liệu", "Chia tập dữ liệu"],
+          "correct_index": 0,
+          "explanation": "..."
+        }
+      ]
+    }
+  }
+}
+
+// Response 200 - GET /tasks/{id}  (lỗi)
+{
+  "id": "b02e...",
+  "task_type": "summarize",
+  "status": "failed",
+  "error_message": "PDF không có văn bản có thể trích xuất"
 }
 ```
-
-> Nếu tài liệu chưa lập chỉ mục (`status != indexed`), API trả `409` và gợi ý gọi bước lập chỉ mục trước.
-
-### 3.9 Notes
-
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| POST | `/notes` | Tạo ghi chú (có thể kèm `document_id`, `task_id`) |
-| GET | `/notes` | Danh sách; query `q` để tìm kiếm |
-| GET | `/notes/{id}` | Chi tiết |
-| PATCH | `/notes/{id}` | Sửa |
-| DELETE | `/notes/{id}` | Xóa |
-| GET | `/notes/{id}/export?format=md` | Xuất `md` hoặc `pdf` |
-
-### 3.10 Admin (yêu cầu role `admin`)
-
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| GET | `/admin/users` | Danh sách người dùng |
-| PATCH | `/admin/users/{id}` | Khóa/mở khóa, đổi hạn mức |
-| GET | `/admin/stats` | Thống kê sử dụng |
 
 ---
 
@@ -510,10 +454,12 @@ Tất cả endpoint tạo tác vụ trả `202 Accepted` kèm `task_id`.
 
 ### 4.1 Mô hình token
 
-| Token | Thời hạn | Nơi lưu (client) | Ghi chú |
-|-------|----------|------------------|---------|
-| Access token (JWT) | 15–30 phút | Bộ nhớ ứng dụng | Gửi qua header `Authorization` |
-| Refresh token (JWT) | 7 ngày | Cookie `HttpOnly`, `Secure`, `SameSite=Strict` | Lưu **bản băm** trong bảng `refresh_tokens`, xoay vòng mỗi lần dùng |
+|            | Access token                                    | Refresh token                                                 |
+| ---------- | ----------------------------------------------- | ------------------------------------------------------------- |
+| Định dạng  | JWT (HS256)                                     | Chuỗi ngẫu nhiên không rõ nghĩa, `secrets.token_urlsafe(48)`  |
+| Thời hạn   | 15 phút                                         | 7 ngày                                                        |
+| Trạng thái | Stateless; thu hồi sớm qua danh sách chặn Redis | Stateful; lưu **bản băm SHA-256** trong bảng `refresh_tokens` |
+| Gửi qua    | Header `Authorization: Bearer`                  | Body của `/auth/refresh` và `/auth/logout`                    |
 
 **Payload access token:**
 
@@ -523,61 +469,168 @@ Tất cả endpoint tạo tác vụ trả `202 Accepted` kèm `task_id`.
   "role": "user",
   "type": "access",
   "iat": 1764667800,
-  "exp": 1764669600,
+  "exp": 1764668700,
   "jti": "a1b2..."
 }
 ```
 
-### 4.2 Quy tắc bảo mật
+Refresh token dạng opaque nên không cần ký hay giải mã: thu hồi bằng cách đánh dấu dòng trong DB, và không lộ thông tin nếu bị đọc trộm. Ở MVP refresh token trả trong body (chưa có frontend); khi có frontend nên chuyển sang cookie `HttpOnly`, `Secure`, `SameSite=Strict`.
 
-- Ký bằng `HS256` với khóa bí mật đủ dài (hoặc `RS256` nếu cần tách dịch vụ); khóa đặt trong biến môi trường.
-- Mật khẩu băm bằng **argon2** hoặc **bcrypt**.
-- **Xoay vòng refresh token:** mỗi lần refresh cấp token mới và thu hồi token cũ; nếu phát hiện token cũ bị dùng lại thì thu hồi toàn bộ phiên của người dùng.
-- Khóa tạm 15 phút sau 5 lần đăng nhập sai (đếm trong Redis).
-- Rate limit cho `/auth/*` và `/ai/*`.
-- Cấu hình CORS chỉ cho phép domain frontend.
-- Kiểm tra `is_active` mỗi khi xác thực.
+### 4.2 Nơi lưu trạng thái
 
-### 4.3 Phân quyền
+| Nơi                         | Dữ liệu                                                         | Vai trò                                 |
+| --------------------------- | --------------------------------------------------------------- | --------------------------------------- |
+| PostgreSQL `refresh_tokens` | Bản băm refresh token, `family_id`, `revoked_at`, `replaced_by` | Nguồn sự thật cho refresh token         |
+| Redis `bl:{access_jti}`     | `1`, TTL bằng thời gian còn lại của access token                | Vô hiệu access token ngay khi đăng xuất |
 
-Mô hình **RBAC** kết hợp **kiểm tra quyền sở hữu (ownership)**.
+### 4.3 Các luồng
 
-| Tài nguyên / Hành động | Guest | User | Admin |
-|------------------------|:-----:|:----:|:-----:|
-| Đăng ký, đăng nhập | ✔ | ✔ | ✔ |
-| Quản lý hồ sơ của mình | ✘ | ✔ | ✔ |
-| CRUD tài liệu, ghi chú, chat của **chính mình** | ✘ | ✔ | ✔ |
-| Gọi công cụ AI | ✘ | ✔ (theo hạn mức) | ✔ |
-| Xem dữ liệu của người khác | ✘ | ✘ | ✘ (chỉ số liệu tổng hợp) |
-| Quản lý người dùng, hạn mức | ✘ | ✘ | ✔ |
+**Đăng nhập (`/auth/login`)**
 
-### 4.4 Cài đặt tham khảo (FastAPI)
+1. Tìm user theo email và xác minh mật khẩu (argon2). Sai hoặc `is_active = false` thì trả `401` với một thông báo chung, không lộ email có tồn tại hay không.
+2. Tạo `family_id` mới.
+3. Sinh access JWT (có `jti` mới) và refresh token ngẫu nhiên; chèn một dòng `refresh_tokens` với `expires_at = now + 7 ngày`.
+4. Trả cặp token.
+   **Làm mới (`/auth/refresh`, xoay vòng)**
+
+Chạy trong một transaction, khóa dòng bằng `SELECT ... FOR UPDATE` để hai request đồng thời không cùng thành công.
+
+| Điều kiện (băm token rồi tra theo `token_hash`)          | Kết quả                                                                                                    |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Không tìm thấy                                           | `401`                                                                                                      |
+| `expires_at` đã qua                                      | `401`                                                                                                      |
+| `revoked_at` khác NULL (token đã dùng hoặc đã đăng xuất) | **Phát hiện dùng lại**: thu hồi mọi dòng của `family_id`, trả `401`                                        |
+| User không còn `is_active`                               | `401`                                                                                                      |
+| Hợp lệ                                                   | Đặt `revoked_at = now()` cho dòng cũ, chèn dòng mới cùng `family_id`, ghi `replaced_by`, trả cặp token mới |
+
+**Đăng xuất (`/auth/logout`)**
+
+1. Băm refresh token trong body, tra dòng tương ứng; nếu có thì thu hồi cả `family_id`.
+2. Nếu header có access token hợp lệ: ghi `bl:{jti}` vào Redis với TTL = `exp - now`.
+3. Luôn trả `204` (idempotent).
+   **Mỗi request có bảo vệ (`get_current_user`)**
+
+4. Giải mã JWT: kiểm tra chữ ký, `exp`, `type == "access"`.
+5. Kiểm tra `bl:{jti}` không tồn tại trong Redis. Nếu Redis không truy cập được thì **fail-open** (bỏ qua kiểm tra, ghi log cảnh báo), vì access token chỉ sống 15 phút.
+6. Lấy user từ DB, kiểm tra `is_active`.
+
+### 4.4 Vòng đời refresh token
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: đăng nhập hoặc làm mới (chèn dòng mới)
+    Active --> Rotated: làm mới thành công (revoked_at và replaced_by được ghi)
+    Active --> Revoked: đăng xuất (thu hồi cả family)
+    Active --> Expired: quá 7 ngày
+    Rotated --> FamilyRevoked: bị dùng lại, thu hồi cả family
+    Revoked --> FamilyRevoked: bị dùng lại, thu hồi cả family
+    Rotated --> [*]
+    Revoked --> [*]
+    Expired --> [*]
+    FamilyRevoked --> [*]
+```
+
+Dòng hết hạn hoặc đã thu hồi cần giữ ít nhất 7 ngày sau `expires_at` để phát hiện dùng lại. MVP chưa có job xóa; v2 dùng Celery beat dọn các dòng cũ. Xóa user thì dòng tự xóa theo (`ON DELETE CASCADE`).
+
+### 4.5 Quy tắc bảo mật
+
+- Access token ký bằng `HS256` với khóa bí mật đủ dài, đặt trong biến môi trường.
+- Mật khẩu băm bằng **argon2**; refresh token chỉ lưu bản băm SHA-256.
+- Xoay vòng refresh token mỗi lần dùng; dùng lại token cũ thì thu hồi cả phiên.
+- Kiểm tra `is_active` ở đăng nhập, làm mới và mỗi request.
+- Cấu hình CORS chỉ cho phép domain frontend (khi có).
+- Chưa có rate limit và khóa đăng nhập sai (v2; Redis đã sẵn).
+
+### 4.6 Phân quyền
+
+Mô hình **kiểm tra quyền sở hữu (ownership)**: mọi truy vấn dữ liệu đều lọc theo `user_id` của người đang đăng nhập. Tài nguyên của người khác trả `404` để không lộ sự tồn tại. Trường `role` đã có sẵn trong token và bảng `users` để thêm RBAC (admin) ở v2.
+
+| Tài nguyên / Hành động                        | Guest | User |
+| --------------------------------------------- | :---: | :--: |
+| Đăng ký, đăng nhập, làm mới, đăng xuất        |   ✔   |  ✔   |
+| Upload, xem, xóa tài liệu của **chính mình**  |   ✘   |  ✔   |
+| Gọi công cụ AI, xem tác vụ của **chính mình** |   ✘   |  ✔   |
+| Xem dữ liệu của người khác                    |   ✘   |  ✘   |
+
+### 4.7 Cài đặt tham khảo (FastAPI)
 
 ```python
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+import jwt  # PyJWT
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import jwt, JWTError
+from redis.exceptions import RedisError
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+REFRESH_TTL = timedelta(days=7)
 
-async def get_current_user(token: str = Depends(oauth2_scheme), db=Depends(get_db)):
+
+def hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def new_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def unauthorized(msg: str = "Token không hợp lệ") -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, msg)
+
+
+async def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db=Depends(get_db),
+    redis=Depends(get_redis),
+):
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
-        if payload.get("type") != "access":
-            raise JWTError()
-    except JWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token không hợp lệ")
+    except jwt.PyJWTError:
+        raise unauthorized()
+    if payload.get("type") != "access":
+        raise unauthorized()
+
+    try:
+        blocked = await redis.exists(f"bl:{payload['jti']}")
+    except RedisError:
+        logger.warning("Redis không truy cập được, bỏ qua kiểm tra blacklist")
+        blocked = 0
+    if blocked:
+        raise unauthorized()
+
     user = await users_repo.get(db, payload["sub"])
     if not user or not user.is_active:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Tài khoản không khả dụng")
+        raise unauthorized("Tài khoản không khả dụng")
     return user
 
-def require_role(role: str):
-    async def checker(user=Depends(get_current_user)):
-        if user.role != role:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Không đủ quyền")
-        return user
-    return checker
+
+async def refresh(db, raw: str):
+    """Xoay vòng refresh token. Trả (access_token, refresh_token mới)."""
+    now = datetime.now(timezone.utc)
+    async with db.begin():
+        row = await rt_repo.get_for_update(db, hash_token(raw))  # SELECT ... FOR UPDATE
+        if row is None or row.expires_at <= now:
+            raise unauthorized()
+        if row.revoked_at is None:
+            user = await users_repo.get(db, row.user_id)
+            if not user or not user.is_active:
+                raise unauthorized()
+            new_raw = new_refresh_token()
+            new_row = await rt_repo.create(
+                db,
+                user_id=row.user_id,
+                family_id=row.family_id,
+                token_hash=hash_token(new_raw),
+                expires_at=now + REFRESH_TTL,
+            )
+            row.revoked_at, row.replaced_by = now, new_row.id
+            return make_access_token(user), new_raw  # thoát khối with: commit
+        # Token đã thu hồi mà bị gửi lại: thu hồi cả phiên rồi commit
+        await rt_repo.revoke_family(db, row.family_id, now)
+    raise unauthorized()  # raise sau khi transaction đã commit để việc thu hồi không bị rollback
+
 
 # Ownership: luôn lọc theo user_id
 # doc = await documents_repo.get_by_id_and_user(db, doc_id, user.id)
@@ -587,28 +640,22 @@ def require_role(role: str):
 
 ## 5. Technology Stack
 
-| Lớp | Công nghệ | Mục đích |
-|-----|-----------|----------|
-| Backend API | Python 3.12, **FastAPI**, Uvicorn | REST API, OpenAPI tự động |
-| Validation | Pydantic v2 | Schema, kiểm tra dữ liệu |
-| ORM / Migration | SQLAlchemy 2.0 (async), Alembic | Truy cập CSDL, quản lý schema |
-| Cơ sở dữ liệu | **PostgreSQL 16** + `pgvector` | Dữ liệu quan hệ và tìm kiếm vector |
-| Hàng đợi / Cache | Redis + Celery (hoặc ARQ) | Tác vụ nền, rate limit |
-| Xác thực | **JWT** (`python-jose` hoặc `PyJWT`), `passlib[argon2]` | Token, băm mật khẩu |
-| Lưu trữ tệp | Volume cục bộ hoặc MinIO / S3 | Tệp upload |
-| Xử lý PDF | PyMuPDF hoặc pdfplumber | Trích xuất văn bản |
-| Speech-to-Text | Whisper (tự triển khai) hoặc API ngoài | Chuyển âm thanh thành văn bản |
-| OCR / Vision | Tesseract/PaddleOCR hoặc mô hình vision qua API | Nhận diện hình ảnh |
-| LLM | API LLM hoặc mô hình tự chạy | Tóm tắt, tạo câu hỏi, chat |
-| Embedding | Mô hình embedding (API hoặc local) | Lập chỉ mục tài liệu |
-| Container | **Docker**, Docker Compose | Đóng gói, triển khai |
-| Reverse proxy | Nginx | TLS, định tuyến |
-| Kiểm thử | pytest, httpx, pytest-asyncio | Unit/integration test |
-| Chất lượng mã | ruff, mypy, pre-commit | Lint, kiểm tra kiểu |
-| CI/CD | GitHub Actions | Build, test, đẩy image |
-| Giám sát | Prometheus + Grafana, Sentry (tuỳ chọn) | Metrics, theo dõi lỗi |
+| Lớp              | Công nghệ                                                                            | Mục đích                                              |
+| ---------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Backend API      | Python 3.12, **FastAPI**, Uvicorn                                                    | REST API, OpenAPI tự động                             |
+| Validation       | Pydantic v2                                                                          | Schema, kiểm tra dữ liệu, kiểm tra JSON do LLM trả về |
+| ORM / Migration  | SQLAlchemy 2.0 (async cho API, sync cho worker), Alembic (hoặc `create_all` cho MVP) | Truy cập CSDL, quản lý schema                         |
+| Cơ sở dữ liệu    | **PostgreSQL 16**                                                                    | Dữ liệu quan hệ, refresh token                        |
+| Hàng đợi / Cache | **Celery** + **Redis**                                                               | Tác vụ nền, danh sách chặn access token               |
+| Xác thực         | **PyJWT**, `argon2-cffi`                                                             | Access token, băm mật khẩu                            |
+| Lưu trữ tệp      | Volume Docker dùng chung giữa `api` và `worker`                                      | Tệp PDF upload                                        |
+| Xử lý PDF        | PyMuPDF                                                                              | Trích xuất văn bản                                    |
+| LLM              | API LLM qua adapter `app/ai/llm.py`                                                  | Tóm tắt, sinh câu hỏi                                 |
+| Container        | **Docker**, Docker Compose                                                           | Đóng gói, triển khai                                  |
+| Kiểm thử         | pytest, httpx, pytest-asyncio (Celery chạy chế độ eager trong test, LLM được mock)   | Unit/integration test                                 |
+| Chất lượng mã    | ruff (tùy chọn mypy)                                                                 | Lint, kiểm tra kiểu                                   |
 
-> Các lựa chọn LLM, STT, OCR có thể thay đổi tùy ngân sách và yêu cầu quyền riêng tư; adapter trong `app/ai/` giúp đổi nhà cung cấp dễ dàng.
+> Không còn trong MVP: pgvector và embedding, Nginx, MinIO, Whisper/STT, OCR, Prometheus/Grafana/Sentry, GitHub Actions.
 
 ---
 
@@ -619,119 +666,96 @@ def require_role(role: str):
 ```mermaid
 sequenceDiagram
     actor U as Người dùng
-    participant C as Client
+    participant A as FastAPI
+    participant D as PostgreSQL
+
+    U->>A: POST /auth/login
+    A->>D: Tìm user theo email
+    D-->>A: User
+    A->>A: Xác minh mật khẩu (argon2)
+    alt Sai thông tin hoặc tài khoản không hoạt động
+        A-->>U: 401 Unauthorized
+    else Đúng
+        A->>A: Tạo family_id, access JWT, refresh token ngẫu nhiên
+        A->>D: Chèn refresh_tokens (hash, family_id, expires_at)
+        A-->>U: 200 access_token và refresh_token
+    end
+```
+
+### 6.2 Làm mới phiên (xoay vòng)
+
+```mermaid
+sequenceDiagram
+    actor U as Client
+    participant A as FastAPI
+    participant D as PostgreSQL
+
+    U->>A: POST /auth/refresh (refresh_token)
+    A->>D: BEGIN, SELECT refresh_tokens WHERE token_hash FOR UPDATE
+    alt Không có hoặc đã hết hạn
+        A-->>U: 401
+    else Đã bị thu hồi (dùng lại)
+        A->>D: Thu hồi mọi dòng của family_id, COMMIT
+        A-->>U: 401
+    else Hợp lệ
+        A->>D: Thu hồi dòng cũ, chèn dòng mới cùng family_id, COMMIT
+        A-->>U: 200 access_token mới và refresh_token mới
+    end
+```
+
+### 6.3 Đăng xuất
+
+```mermaid
+sequenceDiagram
+    actor U as Client
     participant A as FastAPI
     participant D as PostgreSQL
     participant R as Redis
 
-    U->>C: Nhập email, mật khẩu
-    C->>A: POST /auth/login
-    A->>R: Kiểm tra số lần đăng nhập sai
-    A->>D: Tìm user theo email
-    D-->>A: User
-    A->>A: Xác minh mật khẩu (argon2)
-    alt Sai thông tin
-        A->>R: Tăng bộ đếm thất bại
-        A-->>C: 401 Unauthorized
-    else Đúng
-        A->>D: Lưu hash refresh token
-        A-->>C: 200 access_token + refresh_token
+    U->>A: POST /auth/logout (refresh_token, access token tùy chọn)
+    A->>D: Thu hồi mọi dòng của family_id (nếu tìm thấy)
+    opt Có access token hợp lệ
+        A->>R: SET bl:{jti} với TTL còn lại
     end
+    A-->>U: 204 No Content
 ```
 
-### 6.2 Upload tài liệu và tóm tắt PDF
+### 6.4 Upload tài liệu và tóm tắt PDF
 
 ```mermaid
 sequenceDiagram
     actor U as Người dùng
-    participant C as Client
     participant A as FastAPI
     participant S as File Storage
     participant D as PostgreSQL
-    participant Q as Redis Queue
-    participant W as Worker
+    participant Q as Redis (Celery broker)
+    participant W as Celery Worker
     participant L as LLM Service
 
-    U->>C: Chọn PDF
-    C->>A: POST /documents (file)
+    U->>A: POST /documents (file PDF)
     A->>A: Kiểm tra JWT, loại tệp, dung lượng
     A->>S: Lưu tệp
     A->>D: Tạo bản ghi documents
-    A-->>C: 201 document_id
+    A-->>U: 201 document_id
 
-    C->>A: POST /ai/summarize {document_id}
-    A->>D: Kiểm tra hạn mức, tạo ai_tasks (pending)
-    A->>Q: Đưa job vào hàng đợi
-    A-->>C: 202 task_id
+    U->>A: POST /ai/summarize {document_id}
+    A->>D: Kiểm tra quyền sở hữu, tạo ai_tasks (pending)
+    A->>Q: delay(task_id)
+    A-->>U: 202 task_id
 
     Q->>W: Nhận job
     W->>D: status = running
     W->>S: Đọc PDF
-    W->>W: Trích xuất văn bản, chia đoạn
+    W->>W: Trích văn bản (PyMuPDF), cắt đoạn nếu quá dài
     W->>L: Yêu cầu tóm tắt
     L-->>W: Bản tóm tắt
     W->>D: Lưu ai_results, status = succeeded
 
     loop Polling
-        C->>A: GET /tasks/{id}
+        U->>A: GET /tasks/{id}
         A->>D: Đọc trạng thái
-        A-->>C: status (+ result khi xong)
+        A-->>U: status (và result khi xong)
     end
-```
-
-### 6.3 Chuyển âm thanh thành văn bản
-
-```mermaid
-sequenceDiagram
-    actor U as Người dùng
-    participant C as Client
-    participant A as FastAPI
-    participant D as PostgreSQL
-    participant Q as Queue
-    participant W as Worker
-    participant T as STT Service
-
-    U->>C: Upload ghi âm bài giảng
-    C->>A: POST /documents (audio)
-    A-->>C: 201 document_id
-    C->>A: POST /ai/transcribe {document_id}
-    A->>D: Tạo task (pending)
-    A->>Q: Enqueue
-    A-->>C: 202 task_id
-    Q->>W: Nhận job
-    W->>W: Chuẩn hóa âm thanh, chia đoạn
-    W->>T: Gửi từng đoạn để nhận dạng
-    T-->>W: Văn bản
-    W->>D: Lưu bản chép, status = succeeded
-    C->>A: GET /tasks/{id}
-    A-->>C: Bản chép văn bản
-```
-
-### 6.4 Chat với tài liệu (RAG)
-
-```mermaid
-sequenceDiagram
-    actor U as Người dùng
-    participant C as Client
-    participant A as FastAPI
-    participant D as PostgreSQL + pgvector
-    participant E as Embedding Model
-    participant L as LLM Service
-
-    Note over C,D: Giai đoạn lập chỉ mục (một lần, do worker thực hiện)
-    A->>D: Lưu document_chunks + embedding
-
-    U->>C: Đặt câu hỏi
-    C->>A: POST /chat/sessions/{id}/messages
-    A->>D: Kiểm tra quyền sở hữu phiên và tài liệu
-    A->>E: Tạo embedding cho câu hỏi
-    E-->>A: Vector
-    A->>D: Tìm top-k đoạn gần nhất (cosine)
-    D-->>A: Các đoạn liên quan
-    A->>L: Câu hỏi + ngữ cảnh + lịch sử gần nhất
-    L-->>A: Câu trả lời
-    A->>D: Lưu chat_messages (kèm citations)
-    A-->>C: Câu trả lời + trích dẫn
 ```
 
 ### 6.5 Tạo câu hỏi trắc nghiệm
@@ -739,22 +763,24 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     actor U as Người dùng
-    participant C as Client
     participant A as FastAPI
     participant D as PostgreSQL
-    participant W as Worker
+    participant W as Celery Worker
     participant L as LLM Service
 
-    U->>C: Nhập nội dung bài học, số câu
-    C->>A: POST /ai/quiz
-    A->>D: Kiểm tra hạn mức, tạo task
-    A-->>C: 202 task_id
+    U->>A: POST /ai/quiz {document_id, num_questions}
+    A->>D: Kiểm tra quyền sở hữu, tạo task (pending)
+    A-->>U: 202 task_id
+    W->>D: status = running
     W->>L: Prompt sinh câu hỏi (định dạng JSON)
     L-->>W: Danh sách câu hỏi
-    W->>W: Kiểm tra định dạng, mỗi câu đúng một đáp án
-    W->>D: Lưu quizzes, quiz_questions
-    C->>A: GET /tasks/{id}
-    A-->>C: Bộ câu hỏi, đáp án, giải thích
+    W->>W: Kiểm tra bằng Pydantic, mỗi câu đúng một đáp án
+    alt JSON sai định dạng
+        W->>L: Thử lại (tối đa 3 lần)
+    end
+    W->>D: Lưu ai_results.payload, status = succeeded
+    U->>A: GET /tasks/{id}
+    A-->>U: Bộ câu hỏi, đáp án, giải thích
 ```
 
 ---
@@ -763,29 +789,29 @@ sequenceDiagram
 
 ```env
 # App
-APP_ENV=production
+APP_ENV=development
 SECRET_KEY=<chuỗi ngẫu nhiên dài>
-ACCESS_TOKEN_EXPIRE_MINUTES=30
+ACCESS_TOKEN_EXPIRE_MINUTES=15
 REFRESH_TOKEN_EXPIRE_DAYS=7
-CORS_ORIGINS=https://app.example.com
 
 # Database
 POSTGRES_DB=ai_platform
 POSTGRES_USER=ai_user
 POSTGRES_PASSWORD=<mật khẩu mạnh>
 DATABASE_URL=postgresql+asyncpg://ai_user:...@db:5432/ai_platform
+DATABASE_URL_SYNC=postgresql+psycopg://ai_user:...@db:5432/ai_platform
 
-# Redis
+# Redis / Celery
 REDIS_URL=redis://redis:6379/0
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/0
 
 # Storage
 STORAGE_PATH=/data/uploads
-MAX_PDF_MB=50
-MAX_IMAGE_MB=10
-MAX_AUDIO_MB=200
+MAX_PDF_MB=20
 
-# AI providers
+# AI provider
+LLM_PROVIDER=<tên nhà cung cấp>
 LLM_API_KEY=...
-STT_API_KEY=...
-EMBEDDING_MODEL=...
+LLM_MODEL=<tên mô hình>
 ```
