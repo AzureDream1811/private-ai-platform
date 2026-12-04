@@ -1,13 +1,44 @@
 import uuid
+from datetime import datetime
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from backend.app.db.models.refresh_token import RefreshToken
 
 
-def save_refresh_token(db: Session, user_id: uuid.UUID, hashed_refresh_token: str):
+def save_refresh_token(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    family_id: uuid.UUID,
+    token_hash: str,
+    expired_at: datetime,
+) -> RefreshToken:
 
-    new_refresh_token = RefreshToken(user_id=user_id, token_hash=hashed_refresh_token)
-    db.add(new_refresh_token)
+    row = RefreshToken(
+        user_id=user_id,
+        family_id=family_id,
+        token_hash=token_hash,
+        expired_at=expired_at,
+    )
+    db.add(row)
     db.flush()
-    return new_refresh_token
+    return row
+
+
+def get_refresh_token(db: Session, token_hash: str) -> RefreshToken | None:
+    stmt = (
+        select(RefreshToken)
+        .where(RefreshToken.token_hash == token_hash)
+        .with_for_update()
+    )
+    return db.execute(stmt).scalar_one_or_none()
+
+
+def revoke_family(db: Session, famlity_id: uuid.UUID, now: datetime) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.family_id == famlity_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )

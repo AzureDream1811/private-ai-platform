@@ -8,14 +8,13 @@ import jwt
 
 from backend.app.core.config import settings
 
+ACCESS_TTL = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+REFRESH_TTL = timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+
 
 def create_token(user_id: uuid.UUID, token_type: str) -> str:
     now = datetime.now(UTC)
-    exp = (
-        now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-        if token_type == "access"
-        else now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    )
+    exp = now + ACCESS_TTL if token_type == "access" else now + REFRESH_TTL
     payload = {
         "sub": str(user_id),
         "type": token_type,
