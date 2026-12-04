@@ -14,6 +14,10 @@ from backend.app.core.security import (
     hash_token,
     verify_password,
 )
+from backend.app.modules.auth.exceptions import (
+    EmailAlreadyExistsException,
+    InvalidCredentialsException,
+)
 from backend.app.modules.auth.repository import (
     get_refresh_token,
     revoke_family,
@@ -39,7 +43,7 @@ def register_user(
     with db.begin():
         email = email.strip().lower()
         if get_user_by_email(db, email=email):
-            raise ValueError("User with this email already exists")
+            raise EmailAlreadyExistsException()
         hashed_password = hash_password(password)
         user = create_user(
             db, email=email, hashed_password=hashed_password, full_name=full_name
@@ -53,7 +57,7 @@ def login_user(db: Session, email: str, password: str) -> LoginResponse:
         user = get_user_by_email_and_is_active(db, email=email)
 
         if not user or not verify_password(password, user.hashed_password):
-            raise ValueError("Invalid email or password")
+            raise InvalidCredentialsException()
 
         access_token = create_token(user_id=user.id, token_type="access")
         refresh_token = create_token(user_id=user.id, token_type="refresh")
@@ -83,11 +87,11 @@ def refresh_user(db: Session, token: str) -> RefreshResponse:
         now = datetime.now(UTC)
 
         if not refresh_token or refresh_token.is_expired(now):
-            raise ValueError("Unauthorized")
+            raise InvalidCredentialsException()
 
         if refresh_token.is_revoked:
             revoke_family(db, refresh_token.family_id, now)
-            raise ValueError("Unauthorized")
+            raise InvalidCredentialsException()
 
         new_access_token = create_token(
             user_id=refresh_token.user_id, token_type="access"
@@ -115,7 +119,7 @@ def logout_user(
             revoke_family(db, row.family_id, now)
 
     if not access_token:
-        return
+        raise InvalidCredentialsException()
     try:
         payload = jwt.decode(
             access_token,
@@ -124,16 +128,16 @@ def logout_user(
             options={"require": ["exp", "jti"]},
         )
     except jwt.PyJWTError:
-        return
+        raise InvalidCredentialsException()
 
     exp = payload.get("exp")
     jti = payload.get("jti")
 
     if exp is None or jti is None:
-        return
+        raise InvalidCredentialsException()
 
     if payload.get("type") != "access":
-        return
+        raise InvalidCredentialsException()
 
     ttl = int(exp - now.timestamp())
 
