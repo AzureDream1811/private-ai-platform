@@ -22,6 +22,7 @@ from backend.app.modules.auth.repository import (
     get_refresh_token,
     revoke_family,
     save_refresh_token,
+    update_replaced_by,
 )
 from backend.app.modules.auth.schemas import (
     LoginResponse,
@@ -84,22 +85,33 @@ def login_user(db: Session, email: str, password: str) -> LoginResponse:
 
 def refresh_user(db: Session, token: str) -> RefreshResponse:
     with db.begin():
-        refresh_token = get_refresh_token(db, hash_token(token))
+        old_token = get_refresh_token(db, hash_token(token))
         now = datetime.now(UTC)
 
-        if not refresh_token or refresh_token.is_expired(now):
+        if not old_token or old_token.is_expired(now):
             raise InvalidCredentialsException()
 
-        if refresh_token.is_revoked:
-            revoke_family(db, refresh_token.family_id, now)
+        if old_token.is_revoked:
+            revoke_family(db, old_token.family_id, now)
             raise InvalidCredentialsException()
 
         new_access_token = create_token(
-            user_id=refresh_token.user_id, token_type="access"
+            user_id=old_token.user_id, token_type="access"
         )
         new_refresh_token = create_token(
-            user_id=refresh_token.user_id, token_type="refresh"
+            user_id=old_token.user_id, token_type="refresh"
         )
+
+        new_token = save_refresh_token(
+            db, 
+            user_id=old_token.user_id,
+            family_id=uuid.uuid4(),
+            token_hash=hash_token(new_refresh_token),
+            expires_at= now + REFRESH_TTL,
+        )
+
+        revoke_family(db, old_token.family_id, now)
+        update_replaced_by(db, old_token.id, replaced_by=new_token.id)
 
         return RefreshResponse(
             access_token=new_access_token,

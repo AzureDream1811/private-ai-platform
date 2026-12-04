@@ -36,6 +36,16 @@ def get_refresh_token(db: Session, token_hash: str) -> RefreshToken | None:
     return db.execute(stmt).scalar_one_or_none()
 
 
+def update_replaced_by(
+    db: Session, token_id: uuid.UUID, replaced_by: uuid.UUID
+) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == token_id)
+        .values(replaced_by=replaced_by)
+    )
+
+
 def revoke_family(db: Session, famlity_id: uuid.UUID, now: datetime) -> None:
     db.execute(
         update(RefreshToken)
