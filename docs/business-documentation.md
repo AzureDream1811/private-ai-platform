@@ -1,6 +1,8 @@
-# Business Documentation — Private AI Platform
+# Business Documentation — Private AI Platform (MVP)
 
-> Nền tảng AI cá nhân hỗ trợ học tập: một tài khoản, nhiều công cụ AI cho đọc tài liệu, xử lý hình ảnh, âm thanh, ghi chú và nghiên cứu.
+> Phiên bản MVP cho 1 người làm trong 1 tuần: một tài khoản, đọc hiểu tài liệu PDF bằng AI (tóm tắt và tạo câu hỏi trắc nghiệm).
+>
+> Mã FR / NFR / BR / UC giữ theo tài liệu gốc (`business-documentation.md`) ở những mục còn dùng để dễ đối chiếu; mục thêm mới được đánh dấu **(mới)**. Các hạng mục đã cắt nằm ở mục 1.4 và là kế hoạch cho v2.
 
 ---
 
@@ -8,130 +10,116 @@
 
 ### 1.1 Bối cảnh và vấn đề
 
-Sinh viên, học sinh, người tự học và người nghiên cứu thường phải dùng nhiều công cụ rời rạc (tóm tắt PDF, chuyển giọng nói thành văn bản, OCR, tạo đề ôn tập...). Mỗi công cụ cần một tài khoản riêng, dữ liệu bị phân tán và khó tra cứu lại.
+Sinh viên, học sinh, người tự học và người nghiên cứu thường phải dùng nhiều công cụ rời rạc (tóm tắt PDF, tạo đề ôn tập...). Mỗi công cụ cần một tài khoản riêng, dữ liệu bị phân tán và khó tra cứu lại.
+
+Bản MVP giải quyết phần cốt lõi nhất: với một tài liệu PDF, người dùng nhận được bản tóm tắt hoặc bộ câu hỏi trắc nghiệm ôn tập, và các tài liệu cùng kết quả được lưu tập trung dưới một tài khoản.
 
 ### 1.2 Mục tiêu kinh doanh
 
-| Mã | Mục tiêu |
-|----|----------|
-| BO-01 | Cung cấp một nền tảng duy nhất, một tài khoản truy cập được nhiều công cụ AI phục vụ học tập. |
-| BO-02 | Giảm thời gian đọc, ghi chép và ôn tập của người học. |
-| BO-03 | Lưu trữ tập trung tài liệu, kết quả AI và ghi chú để tra cứu lại. |
+| Mã    | Mục tiêu                                                                                         |
+| ----- | ------------------------------------------------------------------------------------------------ |
+| BO-01 | Cung cấp một nền tảng duy nhất, một tài khoản truy cập được các công cụ AI phục vụ học tập.      |
+| BO-02 | Giảm thời gian đọc và ôn tập tài liệu của người học.                                             |
+| BO-03 | Lưu trữ tập trung tài liệu và kết quả AI để tra cứu lại.                                         |
 | BO-04 | Dễ mở rộng: thêm công cụ AI mới mà không thay đổi cách người dùng đăng nhập hay quản lý dữ liệu. |
-| BO-05 | Bảo vệ dữ liệu cá nhân: mỗi người dùng chỉ truy cập được dữ liệu của mình. |
+| BO-05 | Bảo vệ dữ liệu cá nhân: mỗi người dùng chỉ truy cập được dữ liệu của mình.                       |
 
 ### 1.3 Đối tượng người dùng (Stakeholders)
 
-| Vai trò | Mô tả | Nhu cầu chính |
-|---------|-------|---------------|
-| Học sinh / Sinh viên | Người dùng chính | Tóm tắt bài, chép bài giảng, giải đáp từ tài liệu, ôn tập |
-| Người tự học | Học ngoài hệ thống trường lớp | Hiểu nhanh tài liệu, tự kiểm tra kiến thức |
-| Người nghiên cứu | Đọc nhiều bài báo, tài liệu dài | Tóm tắt, hỏi đáp theo tài liệu, quản lý ghi chú |
-| Quản trị viên (Admin) | Vận hành hệ thống | Quản lý người dùng, giám sát tác vụ AI, cấu hình hạn mức |
+| Vai trò              | Mô tả                         | Nhu cầu chính trong MVP                            |
+| -------------------- | ----------------------------- | -------------------------------------------------- |
+| Học sinh / Sinh viên | Người dùng chính              | Tóm tắt giáo trình, tạo câu hỏi ôn tập từ tài liệu |
+| Người tự học         | Học ngoài hệ thống trường lớp | Hiểu nhanh tài liệu, tự kiểm tra kiến thức         |
+| Người nghiên cứu     | Đọc nhiều tài liệu dài        | Nắm ý chính của tài liệu trước khi đọc kỹ          |
+
+Vai trò quản trị viên (Admin) chưa nằm trong MVP; trường `role` trong dữ liệu được giữ sẵn để mở rộng.
 
 ### 1.4 Phạm vi
 
 **Trong phạm vi (In scope):**
-- Quản lý tài khoản và xác thực.
-- Quản lý tài liệu (PDF, ảnh, âm thanh).
-- Các công cụ AI: tóm tắt PDF, chuyển giọng nói thành văn bản, nhận diện nội dung hình ảnh (OCR), tạo câu hỏi trắc nghiệm, chat với tài liệu.
-- Ghi chú và lưu lịch sử kết quả.
-- Quản trị cơ bản (người dùng, hạn mức).
 
-**Ngoài phạm vi (Out of scope) ở phiên bản đầu:**
-- Thanh toán, gói đăng ký trả phí.
-- Ứng dụng mobile native.
-- Cộng tác nhiều người trên cùng một tài liệu.
-- Huấn luyện mô hình AI riêng.
+- Đăng ký, đăng nhập, làm mới phiên (refresh) và đăng xuất.
+- Quản lý tài liệu PDF: upload, xem danh sách, xem chi tiết, xóa.
+- Hai công cụ AI: tóm tắt PDF và tạo câu hỏi trắc nghiệm, xử lý bất đồng bộ.
+- Theo dõi trạng thái và xem kết quả của tác vụ AI.
+  **Ngoài phạm vi (Out of scope) ở MVP, dời sang v2:**
+
+| Hạng mục                                                               | Mã gốc                         |
+| ---------------------------------------------------------------------- | ------------------------------ |
+| Chuyển âm thanh thành văn bản (speech-to-text)                         | FR-21                          |
+| Nhận diện nội dung hình ảnh (OCR)                                      | FR-22                          |
+| Chat với tài liệu (RAG, tìm kiếm vector)                               | FR-24                          |
+| Ghi chú và nghiên cứu                                                  | FR-30 đến FR-34                |
+| Quản trị: quản lý người dùng, hạn mức, thống kê                        | FR-40 đến FR-42                |
+| Hồ sơ cá nhân, đổi mật khẩu, quên mật khẩu, xóa tài khoản              | FR-04, FR-05, NFR-15           |
+| Tag/thư mục, lịch sử kết quả riêng, tải tệp về                         | FR-13, FR-26, một phần FR-12   |
+| Tài liệu dạng ảnh và âm thanh                                          | FR-10 (một phần)               |
+| Rate limit, khóa đăng nhập sai, HTTPS/TLS, sao lưu, giám sát           | NFR-05, NFR-07, NFR-10, NFR-11 |
+| Giao diện đa ngôn ngữ, tối ưu mobile                                   | NFR-12                         |
+| Thanh toán, ứng dụng mobile native, cộng tác, huấn luyện mô hình riêng | (đã ngoài phạm vi từ bản gốc)  |
 
 ### 1.5 Tiêu chí thành công
 
-- Người dùng hoàn thành luồng "upload → nhận kết quả AI" trong dưới 3 thao tác chính.
-- Ít nhất 5 công cụ AI hoạt động ổn định trên cùng một tài khoản.
-- Tỷ lệ tác vụ AI thành công ≥ 95%.
+- Người dùng hoàn thành luồng "upload PDF → nhận kết quả AI" trong dưới 3 thao tác chính.
+- Cả hai công cụ AI hoạt động ổn định trên cùng một tài khoản.
+- Tỷ lệ tác vụ AI thành công ≥ 95% (đã tính lần thử lại).
+- Luồng đăng nhập → làm mới phiên → đăng xuất hoạt động đúng: token đã đăng xuất hoặc đã bị thu hồi không dùng lại được.
+- Toàn bộ hệ thống chạy được bằng một lệnh `docker compose up`.
 
 ### 1.6 Giả định và ràng buộc
 
-- Hệ thống dùng mô hình AI (LLM, speech-to-text, OCR) qua dịch vụ ngoài hoặc mô hình tự triển khai.
-- Hệ thống triển khai bằng Docker.
-- Backend dùng FastAPI, xác thực bằng JWT, cơ sở dữ liệu PostgreSQL.
-- Tác vụ AI có thể mất thời gian nên cần xử lý bất đồng bộ.
+- Hệ thống gọi mô hình ngôn ngữ (LLM) qua dịch vụ ngoài thông qua một adapter duy nhất.
+- Chỉ xử lý PDF có lớp văn bản; PDF dạng ảnh quét (không trích được văn bản) bị từ chối với thông báo rõ ràng.
+- Backend dùng FastAPI; xác thực bằng JWT (access token) và refresh token lưu trong PostgreSQL; Redis làm hàng đợi cho Celery và danh sách chặn access token.
+- Tác vụ AI có thể mất thời gian nên xử lý bất đồng bộ bằng Celery worker.
+- Triển khai bằng Docker Compose cho môi trường local/demo; chưa có TLS.
+- Một người phát triển trong một tuần.
 
 ---
 
 ## 2. Functional Requirements
 
-### 2.1 Quản lý tài khoản
+### 2.1 Quản lý tài khoản và phiên
 
-| Mã | Yêu cầu | Ưu tiên |
-|----|---------|---------|
-| FR-01 | Người dùng đăng ký tài khoản bằng email và mật khẩu. | Cao |
-| FR-02 | Người dùng đăng nhập và nhận access token, refresh token. | Cao |
-| FR-03 | Người dùng đăng xuất (vô hiệu hóa refresh token). | Cao |
-| FR-04 | Người dùng xem và cập nhật hồ sơ cá nhân. | Trung bình |
-| FR-05 | Người dùng đổi mật khẩu; hỗ trợ quên mật khẩu qua email. | Trung bình |
+| Mã              | Yêu cầu                                                                                                                                    | Ưu tiên |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| FR-01           | Người dùng đăng ký tài khoản bằng email và mật khẩu.                                                                                       | Cao     |
+| FR-02           | Người dùng đăng nhập và nhận access token và refresh token.                                                                                | Cao     |
+| FR-03           | Người dùng đăng xuất: thu hồi phiên (refresh token) và vô hiệu access token hiện tại.                                                      | Cao     |
+| FR-06 **(mới)** | Người dùng làm mới phiên bằng refresh token để nhận cặp token mới mà không cần nhập lại mật khẩu; mỗi refresh token chỉ dùng được một lần. | Cao     |
 
 ### 2.2 Quản lý tài liệu
 
-| Mã | Yêu cầu | Ưu tiên |
-|----|---------|---------|
-| FR-10 | Upload tệp PDF, ảnh (JPG, PNG), âm thanh (MP3, WAV, M4A). | Cao |
-| FR-11 | Xem danh sách, tìm kiếm, lọc tài liệu theo loại và ngày. | Cao |
-| FR-12 | Xem chi tiết, tải về và xóa tài liệu. | Cao |
-| FR-13 | Gắn thẻ (tag) hoặc đưa tài liệu vào thư mục/bộ sưu tập. | Thấp |
+| Mã    | Yêu cầu                                                          | Ưu tiên |
+| ----- | ---------------------------------------------------------------- | ------- |
+| FR-10 | Upload tệp PDF.                                                  | Cao     |
+| FR-11 | Xem danh sách tài liệu của mình có phân trang, tìm theo tên tệp. | Cao     |
+| FR-12 | Xem chi tiết và xóa tài liệu.                                    | Cao     |
 
 ### 2.3 Công cụ AI
 
-| Mã | Công cụ | Mô tả | Ưu tiên |
-|----|---------|-------|---------|
-| FR-20 | Tóm tắt tài liệu | Upload PDF → AI tạo bản tóm tắt; chọn độ dài (ngắn/vừa/chi tiết). | Cao |
-| FR-21 | Chuyển âm thanh thành văn bản | Upload ghi âm bài giảng → văn bản có thể chỉnh sửa, xuất ra file. | Cao |
-| FR-22 | Nhận diện nội dung hình ảnh | Upload ảnh bài tập → AI trích xuất văn bản/nội dung. | Cao |
-| FR-23 | Tạo câu hỏi trắc nghiệm | Nhập nội dung hoặc chọn tài liệu → AI sinh câu hỏi, đáp án, giải thích. | Cao |
-| FR-24 | Chat với tài liệu | Đưa tài liệu vào → hỏi đáp bằng ngôn ngữ tự nhiên, câu trả lời kèm trích dẫn nguồn. | Cao |
-| FR-25 | Theo dõi tác vụ | Xem trạng thái tác vụ AI (đang chờ, đang xử lý, hoàn thành, lỗi). | Cao |
-| FR-26 | Lưu và xem lại lịch sử kết quả AI. | Trung bình |
-
-### 2.4 Ghi chú và nghiên cứu
-
-| Mã | Yêu cầu | Ưu tiên |
-|----|---------|---------|
-| FR-30 | Tạo, sửa, xóa ghi chú. | Cao |
-| FR-31 | Lưu kết quả AI (tóm tắt, bản chép, câu hỏi) thành ghi chú. | Trung bình |
-| FR-32 | Liên kết ghi chú với tài liệu nguồn. | Trung bình |
-| FR-33 | Tìm kiếm toàn văn trong ghi chú. | Trung bình |
-| FR-34 | Xuất ghi chú/kết quả ra Markdown hoặc PDF. | Thấp |
-
-### 2.5 Quản trị
-
-| Mã | Yêu cầu | Ưu tiên |
-|----|---------|---------|
-| FR-40 | Admin xem, khóa/mở khóa tài khoản người dùng. | Trung bình |
-| FR-41 | Admin cấu hình hạn mức sử dụng (số tác vụ/ngày, dung lượng lưu trữ). | Trung bình |
-| FR-42 | Admin xem thống kê sử dụng và nhật ký lỗi. | Thấp |
+| Mã    | Công cụ                 | Mô tả                                                                                                      | Ưu tiên |
+| ----- | ----------------------- | ---------------------------------------------------------------------------------------------------------- | ------- |
+| FR-20 | Tóm tắt tài liệu        | Chọn tài liệu PDF → AI tạo bản tóm tắt; chọn độ dài (ngắn/vừa/chi tiết) và ngôn ngữ.                       | Cao     |
+| FR-23 | Tạo câu hỏi trắc nghiệm | Chọn tài liệu PDF → AI sinh câu hỏi, các lựa chọn, đáp án đúng, giải thích.                                | Cao     |
+| FR-25 | Theo dõi tác vụ         | Xem danh sách và trạng thái tác vụ AI (đang chờ, đang xử lý, hoàn thành, lỗi); xem kết quả khi hoàn thành. | Cao     |
 
 ---
 
 ## 3. Non-functional Requirements
 
-| Mã | Nhóm | Yêu cầu |
-|----|------|---------|
-| NFR-01 | Hiệu năng | API thông thường (không gọi AI) phản hồi trong ≤ 500 ms ở phân vị 95. |
-| NFR-02 | Hiệu năng | Tác vụ AI chạy bất đồng bộ; người dùng nhận `task_id` ngay trong ≤ 2 giây. |
-| NFR-03 | Khả năng mở rộng | Thêm công cụ AI mới không làm thay đổi cấu trúc xác thực và lưu trữ; worker xử lý mở rộng theo chiều ngang. |
-| NFR-04 | Bảo mật | Mật khẩu băm bằng bcrypt hoặc argon2; không lưu mật khẩu dạng rõ. |
-| NFR-05 | Bảo mật | Toàn bộ truyền tải qua HTTPS (TLS 1.2 trở lên). |
-| NFR-06 | Bảo mật | Mỗi người dùng chỉ truy cập dữ liệu của mình (kiểm soát quyền ở tầng dịch vụ). |
-| NFR-07 | Bảo mật | Giới hạn tần suất (rate limit) đối với đăng nhập và các API AI. |
-| NFR-08 | Bảo mật | Kiểm tra loại tệp, kích thước và quét tệp upload. |
-| NFR-09 | Độ tin cậy | Tác vụ AI lỗi được thử lại tối đa 3 lần; báo lỗi rõ ràng cho người dùng. |
-| NFR-10 | Sẵn sàng | Mục tiêu uptime ≥ 99% (không tính bảo trì có thông báo). |
-| NFR-11 | Sao lưu | Sao lưu PostgreSQL hằng ngày; giữ tối thiểu 7 bản. |
-| NFR-12 | Khả năng dùng | Giao diện tiếng Việt và tiếng Anh; dùng được trên trình duyệt desktop và mobile. |
-| NFR-13 | Khả năng bảo trì | Mã nguồn có test tự động; log có cấu trúc; API có tài liệu OpenAPI. |
-| NFR-14 | Triển khai | Đóng gói bằng Docker, chạy được toàn bộ bằng `docker compose`. |
-| NFR-15 | Quyền riêng tư | Người dùng có thể xóa tài khoản và toàn bộ dữ liệu liên quan. |
-| NFR-16 | Giới hạn tệp | PDF ≤ 50 MB, ảnh ≤ 10 MB, âm thanh ≤ 200 MB (có thể cấu hình). |
+| Mã     | Nhóm             | Yêu cầu                                                                                                            |
+| ------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| NFR-01 | Hiệu năng        | API thông thường (không gọi AI) phản hồi trong ≤ 500 ms ở phân vị 95.                                              |
+| NFR-02 | Hiệu năng        | Tác vụ AI chạy bất đồng bộ; người dùng nhận `task_id` ngay trong ≤ 2 giây.                                         |
+| NFR-03 | Khả năng mở rộng | Thêm công cụ AI mới (module + Celery task) không làm thay đổi cấu trúc xác thực và lưu trữ; có thể tăng số worker. |
+| NFR-04 | Bảo mật          | Mật khẩu băm bằng argon2 hoặc bcrypt; refresh token chỉ lưu bản băm; không lưu giá trị gốc.                        |
+| NFR-06 | Bảo mật          | Mỗi người dùng chỉ truy cập dữ liệu của mình (kiểm soát quyền ở tầng dịch vụ).                                     |
+| NFR-08 | Bảo mật          | Kiểm tra loại tệp (PDF) và kích thước khi upload.                                                                  |
+| NFR-09 | Độ tin cậy       | Tác vụ AI lỗi được thử lại tối đa 3 lần; báo lỗi rõ ràng cho người dùng.                                           |
+| NFR-13 | Khả năng bảo trì | Mã nguồn có test tự động; log có cấu trúc; API có tài liệu OpenAPI.                                                |
+| NFR-14 | Triển khai       | Đóng gói bằng Docker; chạy toàn bộ bằng `docker compose`.                                                          |
+| NFR-16 | Giới hạn tệp     | PDF ≤ 20 MB (có thể cấu hình).                                                                                     |
 
 ---
 
@@ -140,31 +128,23 @@ Sinh viên, học sinh, người tự học và người nghiên cứu thường
 ### 4.1 Danh sách Actor
 
 - **Người dùng (User):** sinh viên, học sinh, người tự học, người nghiên cứu.
-- **Quản trị viên (Admin):** kế thừa mọi quyền của User, thêm quyền quản trị.
-- **Dịch vụ AI (AI Service):** hệ thống ngoài (LLM, STT, OCR) được hệ thống gọi tới.
+- **Dịch vụ AI (AI Service):** hệ thống ngoài (LLM) được hệ thống gọi tới.
 
 ### 4.2 Sơ đồ
 
 ```mermaid
 flowchart LR
     User([Người dùng])
-    Admin([Quản trị viên])
     AI([Dịch vụ AI])
 
-    subgraph SYS[Private AI Platform]
+    subgraph SYS[Private AI Platform - MVP]
         UC1(Đăng ký / Đăng nhập)
-        UC2(Quản lý hồ sơ)
-        UC3(Upload tài liệu)
+        UC2(Làm mới phiên / Đăng xuất)
+        UC3(Upload PDF)
         UC4(Quản lý tài liệu)
         UC5(Tóm tắt PDF)
-        UC6(Chuyển âm thanh thành văn bản)
-        UC7(Nhận diện nội dung hình ảnh)
         UC8(Tạo câu hỏi trắc nghiệm)
-        UC9(Chat với tài liệu)
         UC10(Xem trạng thái tác vụ)
-        UC11(Quản lý ghi chú)
-        UC12(Quản lý người dùng)
-        UC13(Cấu hình hạn mức)
     end
 
     User --- UC1
@@ -172,36 +152,24 @@ flowchart LR
     User --- UC3
     User --- UC4
     User --- UC5
-    User --- UC6
-    User --- UC7
     User --- UC8
-    User --- UC9
     User --- UC10
-    User --- UC11
-    Admin --- UC12
-    Admin --- UC13
-    Admin -. kế thừa quyền .-> User
 
     UC5 --- AI
-    UC6 --- AI
-    UC7 --- AI
     UC8 --- AI
-    UC9 --- AI
 ```
 
 ### 4.3 Mô tả tóm tắt các Use Case chính
 
-| Mã | Use Case | Actor | Tiền điều kiện | Kết quả |
-|----|----------|-------|----------------|---------|
-| UC-01 | Đăng ký / Đăng nhập | User | Chưa/đã có tài khoản | Nhận token, vào hệ thống |
-| UC-03 | Upload tài liệu | User | Đã đăng nhập | Tệp được lưu, có bản ghi tài liệu |
-| UC-05 | Tóm tắt PDF | User, AI | Có tài liệu PDF | Bản tóm tắt được lưu |
-| UC-06 | Chuyển âm thanh thành văn bản | User, AI | Có tệp âm thanh | Bản chép văn bản |
-| UC-07 | Nhận diện nội dung hình ảnh | User, AI | Có tệp ảnh | Văn bản/nội dung trích xuất |
-| UC-08 | Tạo câu hỏi trắc nghiệm | User, AI | Có nội dung hoặc tài liệu | Bộ câu hỏi, đáp án, giải thích |
-| UC-09 | Chat với tài liệu | User, AI | Tài liệu đã được lập chỉ mục | Câu trả lời kèm trích dẫn |
-| UC-11 | Quản lý ghi chú | User | Đã đăng nhập | Ghi chú được tạo/sửa/xóa |
-| UC-12 | Quản lý người dùng | Admin | Có quyền admin | Tài khoản được khóa/mở khóa |
+| Mã              | Use Case                  | Actor    | Tiền điều kiện                | Kết quả                                   |
+| --------------- | ------------------------- | -------- | ----------------------------- | ----------------------------------------- |
+| UC-01           | Đăng ký / Đăng nhập       | User     | Chưa/đã có tài khoản          | Nhận access token và refresh token        |
+| UC-02 **(mới)** | Làm mới phiên / Đăng xuất | User     | Đang có phiên (refresh token) | Nhận cặp token mới, hoặc phiên bị thu hồi |
+| UC-03           | Upload PDF                | User     | Đã đăng nhập                  | Tệp được lưu, có bản ghi tài liệu         |
+| UC-04           | Quản lý tài liệu          | User     | Đã đăng nhập                  | Xem danh sách, chi tiết, xóa tài liệu     |
+| UC-05           | Tóm tắt PDF               | User, AI | Có tài liệu PDF               | Bản tóm tắt được lưu                      |
+| UC-08           | Tạo câu hỏi trắc nghiệm   | User, AI | Có tài liệu PDF               | Bộ câu hỏi, đáp án, giải thích            |
+| UC-10           | Xem trạng thái tác vụ     | User     | Đã tạo tác vụ AI              | Trạng thái và kết quả của tác vụ          |
 
 ---
 
@@ -218,78 +186,81 @@ flowchart TD
     D -- Có --> E[Tạo tài khoản]
     E --> F[Đăng nhập]
     B -- Rồi --> F
-    F --> G{Thông tin đúng?}
-    G -- Không --> H[Báo lỗi, ghi nhận lần thất bại]
+    F --> G{Thông tin đúng và tài khoản đang hoạt động?}
+    G -- Không --> H[Báo lỗi 401]
     H --> F
     G -- Có --> I[Cấp access token và refresh token]
     I --> J([Vào trang chính])
 ```
 
-### 5.2 Luồng chung của một tác vụ AI
-
-Luồng này dùng cho tóm tắt PDF, chuyển âm thanh, nhận diện ảnh và tạo câu hỏi.
+### 5.2 Duy trì phiên bằng refresh token
 
 ```mermaid
 flowchart TD
-    A([Bắt đầu]) --> B[Chọn công cụ AI]
-    B --> C[Upload tệp hoặc nhập nội dung]
-    C --> D{Tệp hợp lệ về loại và dung lượng?}
-    D -- Không --> E[Hiển thị lỗi] --> C
-    D -- Có --> F{Còn hạn mức sử dụng?}
-    F -- Không --> G[Thông báo hết hạn mức] --> Z([Kết thúc])
-    F -- Có --> H[Lưu tệp, tạo tác vụ, trả task_id]
-    H --> I[Worker xử lý bằng dịch vụ AI]
-    I --> J{Thành công?}
-    J -- Không --> K{Còn lượt thử lại?}
-    K -- Có --> I
-    K -- Không --> L[Đánh dấu lỗi, thông báo người dùng] --> Z
-    J -- Có --> M[Lưu kết quả]
-    M --> N[Người dùng xem kết quả]
-    N --> O{Lưu thành ghi chú?}
-    O -- Có --> P[Tạo ghi chú từ kết quả] --> Z
-    O -- Không --> Z
+    A([Access token hết hạn hoặc bị từ chối]) --> B[Gửi refresh token tới /auth/refresh]
+    B --> C{Refresh token tồn tại và chưa hết hạn?}
+    C -- Không --> L[Yêu cầu đăng nhập lại]
+    C -- Có --> D{Token đã bị thu hồi hoặc đã dùng rồi?}
+    D -- Có --> E[Thu hồi toàn bộ phiên] --> L
+    D -- Không --> F{Tài khoản còn hoạt động?}
+    F -- Không --> L
+    F -- Có --> G[Thu hồi token cũ, cấp cặp token mới]
+    G --> H([Tiếp tục sử dụng])
+    L --> Z([Kết thúc])
 ```
 
-### 5.3 Chat với tài liệu
+### 5.3 Đăng xuất
 
 ```mermaid
 flowchart TD
-    A([Bắt đầu]) --> B[Chọn tài liệu]
-    B --> C{Tài liệu đã được lập chỉ mục?}
-    C -- Chưa --> D[Trích xuất văn bản, chia đoạn, tạo embedding]
-    D --> E[Lưu chỉ mục]
-    C -- Rồi --> F
-    E --> F[Người dùng đặt câu hỏi]
-    F --> G[Tìm các đoạn liên quan nhất]
-    G --> H[Gửi câu hỏi và ngữ cảnh tới LLM]
-    H --> I[Trả lời kèm trích dẫn nguồn]
-    I --> J{Hỏi tiếp?}
-    J -- Có --> F
-    J -- Không --> K([Kết thúc])
+    A([Người dùng chọn đăng xuất]) --> B[Gửi refresh token tới /auth/logout]
+    B --> C[Thu hồi phiên của refresh token]
+    C --> D{Có access token hợp lệ?}
+    D -- Có --> E[Đưa access token vào danh sách chặn]
+    D -- Không --> F
+    E --> F[Trả 204]
+    F --> G([Kết thúc])
+```
+
+### 5.4 Luồng chung của một tác vụ AI
+
+Luồng này dùng cho tóm tắt PDF và tạo câu hỏi trắc nghiệm.
+
+```mermaid
+flowchart TD
+    A([Bắt đầu]) --> B[Chọn tài liệu PDF và công cụ AI]
+    B --> C{Tài liệu thuộc người dùng và hợp lệ?}
+    C -- Không --> D[Hiển thị lỗi] --> B
+    C -- Có --> H[Tạo tác vụ, đưa vào hàng đợi, trả task_id]
+    H --> I[Worker trích văn bản từ PDF]
+    I --> J{Có văn bản?}
+    J -- Không --> L[Đánh dấu failed, báo PDF không có văn bản] --> Z([Kết thúc])
+    J -- Có --> K[Gọi LLM]
+    K --> M{Thành công?}
+    M -- Không --> N{Còn lượt thử lại?}
+    N -- Có --> K
+    N -- Không --> O[Đánh dấu failed, ghi lỗi] --> Z
+    M -- Có --> P[Lưu kết quả, đánh dấu succeeded]
+    P --> Q[Người dùng xem kết quả qua trạng thái tác vụ] --> Z
 ```
 
 ---
 
 ## 6. Business Rules
 
-| Mã | Nhóm | Quy tắc |
-|----|------|---------|
-| BR-01 | Tài khoản | Email là duy nhất; mỗi email chỉ có một tài khoản. |
-| BR-02 | Tài khoản | Mật khẩu tối thiểu 8 ký tự, gồm chữ và số. |
-| BR-03 | Tài khoản | Đăng nhập sai 5 lần liên tiếp thì khóa tạm 15 phút. |
-| BR-04 | Tài khoản | Tài khoản bị khóa không thể đăng nhập hoặc gọi API. |
-| BR-05 | Dữ liệu | Người dùng chỉ xem, sửa, xóa tài liệu, ghi chú, kết quả của chính mình. |
-| BR-06 | Dữ liệu | Xóa tài liệu sẽ xóa tệp gốc, chỉ mục và kết quả AI liên quan (hoặc đánh dấu để dọn nền). |
-| BR-07 | Dữ liệu | Xóa tài khoản sẽ xóa toàn bộ dữ liệu của người dùng. |
-| BR-08 | Upload | Chỉ chấp nhận PDF, JPG, PNG, MP3, WAV, M4A; vượt giới hạn dung lượng thì từ chối. |
-| BR-09 | Upload | Mỗi người dùng có hạn mức lưu trữ (mặc định 1 GB). |
-| BR-10 | AI | Mỗi người dùng có hạn mức tác vụ AI mỗi ngày (mặc định 20); hết hạn mức thì chặn đến ngày hôm sau. |
-| BR-11 | AI | Mỗi tác vụ AI phải gắn với một người dùng và một tài liệu hoặc nội dung đầu vào. |
-| BR-12 | AI | Tác vụ lỗi không bị trừ hạn mức. |
-| BR-13 | AI | Câu trả lời của chat với tài liệu phải dựa trên nội dung tài liệu và kèm trích dẫn đoạn nguồn; không có thông tin thì nói rõ không tìm thấy. |
-| BR-14 | AI | Kết quả AI chỉ mang tính hỗ trợ học tập; giao diện hiển thị lưu ý người dùng kiểm tra lại. |
-| BR-15 | Trắc nghiệm | Mỗi câu hỏi có đúng một đáp án đúng, tối thiểu 3 lựa chọn, kèm giải thích. |
-| BR-16 | Trắc nghiệm | Số câu hỏi mỗi lần tạo từ 1 đến 30. |
-| BR-17 | Ghi chú | Ghi chú thuộc về một người dùng; có thể liên kết 0 hoặc 1 tài liệu nguồn. |
-| BR-18 | Phân quyền | Admin không được xem nội dung tài liệu riêng của người dùng, chỉ xem số liệu và trạng thái. |
-| BR-19 | Bảo mật | Access token hết hạn sau 15–30 phút; refresh token hết hạn sau 7 ngày và bị thu hồi khi đăng xuất. |
+| Mã              | Nhóm        | Quy tắc                                                                                                                                                         |
+| --------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BR-01           | Tài khoản   | Email là duy nhất; mỗi email chỉ có một tài khoản.                                                                                                              |
+| BR-02           | Tài khoản   | Mật khẩu tối thiểu 8 ký tự, gồm chữ và số.                                                                                                                      |
+| BR-04           | Tài khoản   | Tài khoản không hoạt động (`is_active = false`) không thể đăng nhập, làm mới phiên hoặc gọi API.                                                                |
+| BR-05           | Dữ liệu     | Người dùng chỉ xem, xóa tài liệu và xem tác vụ, kết quả của chính mình.                                                                                         |
+| BR-06           | Dữ liệu     | Xóa tài liệu sẽ xóa tệp gốc cùng các tác vụ và kết quả AI liên quan.                                                                                            |
+| BR-08           | Upload      | Chỉ chấp nhận PDF; vượt giới hạn dung lượng (mặc định 20 MB) thì từ chối.                                                                                       |
+| BR-11           | AI          | Mỗi tác vụ AI phải gắn với một người dùng và một tài liệu PDF của chính người đó.                                                                               |
+| BR-14           | AI          | Kết quả AI chỉ mang tính hỗ trợ học tập; giao diện hiển thị lưu ý người dùng kiểm tra lại.                                                                      |
+| BR-15           | Trắc nghiệm | Mỗi câu hỏi có đúng một đáp án đúng, tối thiểu 3 lựa chọn, kèm giải thích.                                                                                      |
+| BR-16           | Trắc nghiệm | Số câu hỏi mỗi lần tạo từ 1 đến 30.                                                                                                                             |
+| BR-19           | Bảo mật     | Access token hết hạn sau 15 phút; refresh token hết hạn sau 7 ngày.                                                                                             |
+| BR-20 **(mới)** | Bảo mật     | Mỗi refresh token chỉ dùng được một lần: sau khi làm mới, token cũ bị thu hồi. Nếu một token đã thu hồi bị gửi lại, toàn bộ phiên đăng nhập chứa nó bị thu hồi. |
+| BR-21 **(mới)** | Bảo mật     | Đăng xuất thu hồi phiên của refresh token gửi lên (các phiên ở thiết bị khác không bị ảnh hưởng) và vô hiệu access token hiện tại cho đến khi nó hết hạn.       |
+| BR-22 **(mới)** | AI          | PDF không trích xuất được văn bản (ví dụ bản scan) khiến tác vụ chuyển sang `failed` với thông báo rõ ràng và không thử lại.                                    |
