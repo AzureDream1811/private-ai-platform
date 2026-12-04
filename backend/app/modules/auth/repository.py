@@ -13,18 +13,18 @@ def save_refresh_token(
     user_id: uuid.UUID,
     family_id: uuid.UUID,
     token_hash: str,
-    expired_at: datetime,
+    expires_at: datetime,
 ) -> RefreshToken:
 
-    row = RefreshToken(
+    token = RefreshToken(
         user_id=user_id,
         family_id=family_id,
         token_hash=token_hash,
-        expired_at=expired_at,
+        expires_at=expires_at,
     )
-    db.add(row)
+    db.add(token)
     db.flush()
-    return row
+    return token
 
 
 def get_refresh_token(db: Session, token_hash: str) -> RefreshToken | None:

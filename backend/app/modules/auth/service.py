@@ -54,6 +54,7 @@ def register_user(
 
 def login_user(db: Session, email: str, password: str) -> LoginResponse:
     with db.begin():
+        email = email.strip().lower()
         user = get_user_by_email_and_is_active(db, email=email)
 
         if not user or not verify_password(password, user.hashed_password):
@@ -63,14 +64,14 @@ def login_user(db: Session, email: str, password: str) -> LoginResponse:
         refresh_token = create_token(user_id=user.id, token_type="refresh")
 
         now = datetime.now(UTC)
-        refresh_expired_at = now + REFRESH_TTL
+        refresh_expires_at = now + REFRESH_TTL
 
         save_refresh_token(
             db,
             user_id=user.id,
             family_id=uuid.uuid4(),
             token_hash=hash_token(refresh_token),
-            expired_at=refresh_expired_at,
+            expires_at=refresh_expires_at,
         )
 
         return LoginResponse(
