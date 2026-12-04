@@ -1,6 +1,9 @@
+import logging
 import uuid
 from datetime import UTC, datetime
 
+import jwt
+from redis import Redis, RedisError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
@@ -26,6 +29,8 @@ from backend.app.modules.users.repository import (
     get_user_by_email,
     get_user_by_email_and_is_active,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def register_user(
@@ -97,3 +102,43 @@ def refresh_user(db: Session, token: str) -> RefreshResponse:
             token_type="bearer",
             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         )
+
+
+def logout_user(
+    db: Session, redis: Redis, refresh_token: str, access_token: str | None
+) -> None:
+    now = datetime.now(UTC)
+
+    with db.begin():
+        row = get_refresh_token(db, hash_token(refresh_token))
+        if row is not None:
+            revoke_family(db, row.family_id, now)
+
+    if not access_token:
+        return
+    try:
+        payload = jwt.decode(
+            access_token,
+            settings.SECRET_KEY,
+            algorithms=[settings.HASHING_ALGORITHM],
+            options={"require": ["exp", "jti"]},
+        )
+    except jwt.PyJWTError:
+        return
+
+    exp = payload.get("exp")
+    jti = payload.get("jti")
+
+    if exp is None or jti is None:
+        return
+
+    if payload.get("type") != "access":
+        return
+
+    ttl = int(exp - now.timestamp())
+
+    if ttl > 0:
+        try:
+            redis.set(f"bl:{payload.get('jti')}", 1, ex=ttl)
+        except RedisError as exc:
+            logger.warning("Failed to set blacklist in Redis: %s", exc)

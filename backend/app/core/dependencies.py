@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.security import decode_token
 from backend.app.db.models.enum import UserRole
 from backend.app.db.models.user import User
-from backend.app.db.session import get_db
+from backend.app.db.postgresql import get_db
 from backend.app.modules.users.repository import get_user_by_id
 
 bearer_scheme = HTTPBearer()
