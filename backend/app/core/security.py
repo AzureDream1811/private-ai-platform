@@ -1,4 +1,5 @@
 import hashlib
+import uuid
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ import jwt
 from backend.app.core.config import settings
 
 
-def create_token(user_id: int, token_type: str) -> str:
+def create_token(user_id: uuid.UUID, token_type: str) -> str:
     now = datetime.now(UTC)
     exp = (
         now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -17,10 +18,10 @@ def create_token(user_id: int, token_type: str) -> str:
     )
     payload = {
         "sub": str(user_id),
+        "type": token_type,
         "jti": str(uuid4()),
         "iat": now,
         "exp": exp,
-        "type": token_type,
     }
 
     return jwt.encode(

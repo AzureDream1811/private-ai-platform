@@ -43,7 +43,7 @@ flowchart LR
 app/
 ├── main.py
 ├── core/            # config, security (JWT, hash), dependencies, redis client, logging
-├── db/              # session (async cho API, sync cho worker), base, migrations
+├── db/              # session (sync, dùng chung cho API và worker), base, migrations
 ├── modules/
 │   ├── auth/        # router, schemas, service: register, login, refresh, logout
 │   ├── documents/   # upload, quản lý tệp PDF
@@ -62,6 +62,7 @@ app/
 - **Cô lập dữ liệu:** mọi truy vấn lọc theo `user_id` ở tầng service.
 - **Nguồn sự thật duy nhất cho kết quả:** trạng thái và kết quả tác vụ ghi trong PostgreSQL; Redis chỉ giữ trạng thái nội bộ của Celery.
 - **Cấu hình qua biến môi trường** (12-factor).
+- **SQLAlchemy sync cho cả API và worker:** endpoint khai báo `def` (FastAPI chạy trong thread pool), một kiểu session duy nhất, không cần `await` cho DB.
 
 ### 1.5 Celery worker
 
@@ -71,7 +72,7 @@ app/
 | Task                     | `summarize_document(task_id)`, `generate_quiz(task_id)`                                                                                        |
 | Luồng                    | API tạo `ai_tasks` (`pending`), gọi `.delay(task_id)`, trả `202`. Worker đặt `running`, xử lý, ghi `ai_results`, đặt `succeeded` hoặc `failed` |
 | Thử lại                  | `autoretry_for` lỗi gọi LLM, `max_retries=3`, backoff tăng dần; lỗi PDF không có văn bản không thử lại                                         |
-| Kết nối DB               | Worker chạy đồng bộ nên dùng session SQLAlchemy sync riêng (driver `psycopg`), tách khỏi session async của API                                 |
+| Kết nối DB               | Worker dùng cùng cấu hình session sync (`psycopg`) với API; mỗi task mở một session riêng và đóng khi xong                                     |
 | Khởi động lại            | Khi worker khởi động, tác vụ `running` quá hạn được đánh dấu `failed`                                                                          |
 
 ### 1.6 Triển khai Docker
@@ -491,7 +492,8 @@ Refresh token dạng opaque nên không cần ký hay giải mã: thu hồi bằ
 2. Tạo `family_id` mới.
 3. Sinh access JWT (có `jti` mới) và refresh token ngẫu nhiên; chèn một dòng `refresh_tokens` với `expires_at = now + 7 ngày`.
 4. Trả cặp token.
-   **Làm mới (`/auth/refresh`, xoay vòng)**
+
+**Làm mới (`/auth/refresh`, xoay vòng)**
 
 Chạy trong một transaction, khóa dòng bằng `SELECT ... FOR UPDATE` để hai request đồng thời không cùng thành công.
 
@@ -508,11 +510,12 @@ Chạy trong một transaction, khóa dòng bằng `SELECT ... FOR UPDATE` để
 1. Băm refresh token trong body, tra dòng tương ứng; nếu có thì thu hồi cả `family_id`.
 2. Nếu header có access token hợp lệ: ghi `bl:{jti}` vào Redis với TTL = `exp - now`.
 3. Luôn trả `204` (idempotent).
-   **Mỗi request có bảo vệ (`get_current_user`)**
 
-4. Giải mã JWT: kiểm tra chữ ký, `exp`, `type == "access"`.
-5. Kiểm tra `bl:{jti}` không tồn tại trong Redis. Nếu Redis không truy cập được thì **fail-open** (bỏ qua kiểm tra, ghi log cảnh báo), vì access token chỉ sống 15 phút.
-6. Lấy user từ DB, kiểm tra `is_active`.
+**Mỗi request có bảo vệ (`get_current_user`)**
+
+1. Giải mã JWT: kiểm tra chữ ký, `exp`, `type == "access"`.
+2. Kiểm tra `bl:{jti}` không tồn tại trong Redis. Nếu Redis không truy cập được thì **fail-open** (bỏ qua kiểm tra, ghi log cảnh báo), vì access token chỉ sống 15 phút.
+3. Lấy user từ DB, kiểm tra `is_active`.
 
 ### 4.4 Vòng đời refresh token
 
@@ -562,7 +565,9 @@ from datetime import datetime, timedelta, timezone
 import jwt  # PyJWT
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from redis import Redis
 from redis.exceptions import RedisError
+from sqlalchemy.orm import Session
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 REFRESH_TTL = timedelta(days=7)
@@ -580,10 +585,10 @@ def unauthorized(msg: str = "Token không hợp lệ") -> HTTPException:
     return HTTPException(status.HTTP_401_UNAUTHORIZED, msg)
 
 
-async def get_current_user(
+def get_current_user(
     token: str = Depends(oauth2_scheme),
-    db=Depends(get_db),
-    redis=Depends(get_redis),
+    db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
@@ -593,32 +598,32 @@ async def get_current_user(
         raise unauthorized()
 
     try:
-        blocked = await redis.exists(f"bl:{payload['jti']}")
+        blocked = redis.exists(f"bl:{payload['jti']}")
     except RedisError:
         logger.warning("Redis không truy cập được, bỏ qua kiểm tra blacklist")
         blocked = 0
     if blocked:
         raise unauthorized()
 
-    user = await users_repo.get(db, payload["sub"])
+    user = users_repo.get(db, payload["sub"])
     if not user or not user.is_active:
         raise unauthorized("Tài khoản không khả dụng")
     return user
 
 
-async def refresh(db, raw: str):
+def refresh(db: Session, raw: str):
     """Xoay vòng refresh token. Trả (access_token, refresh_token mới)."""
     now = datetime.now(timezone.utc)
-    async with db.begin():
-        row = await rt_repo.get_for_update(db, hash_token(raw))  # SELECT ... FOR UPDATE
+    with db.begin():
+        row = rt_repo.get_for_update(db, hash_token(raw))  # SELECT ... FOR UPDATE
         if row is None or row.expires_at <= now:
             raise unauthorized()
         if row.revoked_at is None:
-            user = await users_repo.get(db, row.user_id)
+            user = users_repo.get(db, row.user_id)
             if not user or not user.is_active:
                 raise unauthorized()
             new_raw = new_refresh_token()
-            new_row = await rt_repo.create(
+            new_row = rt_repo.create(
                 db,
                 user_id=row.user_id,
                 family_id=row.family_id,
@@ -628,32 +633,34 @@ async def refresh(db, raw: str):
             row.revoked_at, row.replaced_by = now, new_row.id
             return make_access_token(user), new_raw  # thoát khối with: commit
         # Token đã thu hồi mà bị gửi lại: thu hồi cả phiên rồi commit
-        await rt_repo.revoke_family(db, row.family_id, now)
+        rt_repo.revoke_family(db, row.family_id, now)
     raise unauthorized()  # raise sau khi transaction đã commit để việc thu hồi không bị rollback
 
 
 # Ownership: luôn lọc theo user_id
-# doc = await documents_repo.get_by_id_and_user(db, doc_id, user.id)
+# doc = documents_repo.get_by_id_and_user(db, doc_id, user.id)
 ```
+
+Lưu ý khi dùng session sync: endpoint khai báo `def` (không phải `async def`); `get_db` và `get_redis` là dependency đồng bộ (`with SessionLocal() as db: yield db`, client `redis.Redis`). `with db.begin()` báo lỗi nếu session đã tự mở transaction do query trước đó; endpoint `/auth/refresh` không dùng `get_current_user` nên không gặp, nếu gặp thì bỏ `begin()` và tự `db.commit()` ở cuối từng nhánh.
 
 ---
 
 ## 5. Technology Stack
 
-| Lớp              | Công nghệ                                                                            | Mục đích                                              |
-| ---------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Backend API      | Python 3.12, **FastAPI**, Uvicorn                                                    | REST API, OpenAPI tự động                             |
-| Validation       | Pydantic v2                                                                          | Schema, kiểm tra dữ liệu, kiểm tra JSON do LLM trả về |
-| ORM / Migration  | SQLAlchemy 2.0 (async cho API, sync cho worker), Alembic (hoặc `create_all` cho MVP) | Truy cập CSDL, quản lý schema                         |
-| Cơ sở dữ liệu    | **PostgreSQL 16**                                                                    | Dữ liệu quan hệ, refresh token                        |
-| Hàng đợi / Cache | **Celery** + **Redis**                                                               | Tác vụ nền, danh sách chặn access token               |
-| Xác thực         | **PyJWT**, `argon2-cffi`                                                             | Access token, băm mật khẩu                            |
-| Lưu trữ tệp      | Volume Docker dùng chung giữa `api` và `worker`                                      | Tệp PDF upload                                        |
-| Xử lý PDF        | PyMuPDF                                                                              | Trích xuất văn bản                                    |
-| LLM              | API LLM qua adapter `app/ai/llm.py`                                                  | Tóm tắt, sinh câu hỏi                                 |
-| Container        | **Docker**, Docker Compose                                                           | Đóng gói, triển khai                                  |
-| Kiểm thử         | pytest, httpx, pytest-asyncio (Celery chạy chế độ eager trong test, LLM được mock)   | Unit/integration test                                 |
-| Chất lượng mã    | ruff (tùy chọn mypy)                                                                 | Lint, kiểm tra kiểu                                   |
+| Lớp              | Công nghệ                                                                         | Mục đích                                              |
+| ---------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Backend API      | Python 3.12, **FastAPI**, Uvicorn                                                 | REST API, OpenAPI tự động                             |
+| Validation       | Pydantic v2                                                                       | Schema, kiểm tra dữ liệu, kiểm tra JSON do LLM trả về |
+| ORM / Migration  | SQLAlchemy 2.0 (sync, driver `psycopg`), Alembic (hoặc `create_all` cho MVP)      | Truy cập CSDL, quản lý schema                         |
+| Cơ sở dữ liệu    | **PostgreSQL 16**                                                                 | Dữ liệu quan hệ, refresh token                        |
+| Hàng đợi / Cache | **Celery** + **Redis**                                                            | Tác vụ nền, danh sách chặn access token               |
+| Xác thực         | **PyJWT**, `argon2-cffi`                                                          | Access token, băm mật khẩu                            |
+| Lưu trữ tệp      | Volume Docker dùng chung giữa `api` và `worker`                                   | Tệp PDF upload                                        |
+| Xử lý PDF        | PyMuPDF                                                                           | Trích xuất văn bản                                    |
+| LLM              | API LLM qua adapter `app/ai/llm.py`                                               | Tóm tắt, sinh câu hỏi                                 |
+| Container        | **Docker**, Docker Compose                                                        | Đóng gói, triển khai                                  |
+| Kiểm thử         | pytest, FastAPI `TestClient` (Celery chạy chế độ eager trong test, LLM được mock) | Unit/integration test                                 |
+| Chất lượng mã    | ruff (tùy chọn mypy)                                                              | Lint, kiểm tra kiểu                                   |
 
 > Không còn trong MVP: pgvector và embedding, Nginx, MinIO, Whisper/STT, OCR, Prometheus/Grafana/Sentry, GitHub Actions.
 
@@ -798,8 +805,7 @@ REFRESH_TOKEN_EXPIRE_DAYS=7
 POSTGRES_DB=ai_platform
 POSTGRES_USER=ai_user
 POSTGRES_PASSWORD=<mật khẩu mạnh>
-DATABASE_URL=postgresql+asyncpg://ai_user:...@db:5432/ai_platform
-DATABASE_URL_SYNC=postgresql+psycopg://ai_user:...@db:5432/ai_platform
+DATABASE_URL=postgresql+psycopg://ai_user:...@db:5432/ai_platform
 
 # Redis / Celery
 REDIS_URL=redis://redis:6379/0

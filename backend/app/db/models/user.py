@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, String, func, true
@@ -11,7 +12,9 @@ from backend.app.db.models.enum import UserRole
 class User(Base):
     __tablename__ = "users"
 
-    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, default=uuid.uuid4, index=True
+    )
 
     email: Mapped[str] = mapped_column(
         String(255), unique=True, index=True, nullable=False
