@@ -8,9 +8,12 @@ class RegisterRequest(BaseModel):
 
 
 class RegisterResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-    message: str
-
+    id: str
+    email: str
+    full_name: str
+    role: str
 
 class LoginRequest(BaseModel):
     email: str
@@ -33,3 +36,6 @@ class RefreshResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+
+class LogoutRequest(BaseModel):
+    refresh_token: str

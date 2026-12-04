@@ -36,11 +36,11 @@ def register_user(
         if get_user_by_email(db, email=email):
             raise ValueError("User with this email already exists")
         hashed_password = hash_password(password)
-        create_user(
+        user = create_user(
             db, email=email, hashed_password=hashed_password, full_name=full_name
         )
 
-        return RegisterResponse(message="User registered successfully")
+        return RegisterResponse.model_validate(user)
 
 
 def login_user(db: Session, email: str, password: str) -> LoginResponse:
