@@ -5,7 +5,7 @@ from sqlalchemy import engine_from_config, pool
 
 from backend.app.core.config import settings
 from backend.app.db.base import Base
-from backend.app.db.models import refresh_token, user
+from backend.app.db.models import refresh_token, user, upload, ai_task, ai_result  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
